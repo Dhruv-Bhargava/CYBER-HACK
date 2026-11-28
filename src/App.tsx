@@ -37,6 +37,7 @@ function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [setupRequired, setSetupRequired] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
+  const [loginLanguage, setLoginLanguage] = useState<'hi' | 'en' | 'hinglish'>(() => (localStorage.getItem('drishti-login-language') as 'hi' | 'en' | 'hinglish') || 'en');
   useEffect(() => {
     let alive = true;
     void api.authBootstrap().then(async (bootstrap) => {
@@ -63,7 +64,7 @@ function App() {
     try { await api.authLogout(); } finally { setUser(null); }
   };
   if (authLoading) return <div className="auth-loading"><div className="brand-emblem"><ScanFace size={22} /></div><strong>DRISHTI</strong><span>Checking local access…</span></div>;
-  if (!user) return <AuthPortal setupRequired={setupRequired} onAuthenticated={(account) => { setSetupRequired(false); setUser(account); }} />;
+  if (!user) return <AuthPortal setupRequired={setupRequired} language={loginLanguage} onLanguageChange={(language) => { setLoginLanguage(language); localStorage.setItem('drishti-login-language', language); }} onAuthenticated={(account) => { setSetupRequired(false); setUser(account); }} />;
   return <Workspace user={user} onSignOut={signOut} />;
 }
 
@@ -221,13 +222,13 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
           <div className="top-utility-row">
             <div className="brand-lockup">
               <button className="icon-button menu-toggle" aria-label="Open navigation" onClick={() => setSmallNavOpen(true)}><Menu size={20} /></button>
-              <div className="brand-emblem" aria-hidden="true"><ScanFace size={21} strokeWidth={1.8} /></div>
+              <img className="brand-logo" src="/assets/drishti-logo-original.png" alt="Drishti" />
               <div><strong>Drishti</strong><span>ATM video review</span></div>
             </div>
 
             <div className="top-utility-right">
               <div className="local-status"><span className={`status-orb ${health ? 'status-ready' : 'status-loading'}`} /><span>{health ? 'OFFLINE / LOCAL' : 'CONNECTING'}</span></div>
-              <a className="guided-desk-link" href="/">Step-by-step guide <ArrowRight size={14} /></a>
+              <label className="language-switch"><span>Language</span><select aria-label="Language" defaultValue="en" onChange={(event) => { if (event.target.value === 'hi') window.location.assign('/'); }}><option value="en">English · Advanced tools</option><option value="hi">हिन्दी · Simple guide</option></select></label>
               <div className="profile-pill">
                 <div className="profile-avatar">{user.displayName.slice(0, 2).toUpperCase()}</div>
                 <div className="profile-copy"><strong>{user.displayName}</strong><span>{user.role === 'administrator' ? 'Administrator' : 'Investigator'}</span></div>
@@ -1111,7 +1112,13 @@ function CaseIntel({ watchlist, onReview, onOpenSurveillance, onRefresh, onToast
   );
 }
 
-function AuthPortal({ setupRequired, onAuthenticated }: { setupRequired: boolean; onAuthenticated: (user: AuthUser) => void }) {
+type LoginLanguage = 'hi' | 'en' | 'hinglish';
+const loginCopy = {
+  hi: { access: 'अधिकृत प्रवेश', welcome: 'फिर से स्वागत है', description: 'आगे बढ़ने के लिए अपने स्थानीय अन्वेषक खाते से लॉगिन करें।', email: 'कार्य ईमेल', password: 'पासफ़्रेज़', submit: 'सुरक्षित लॉगिन', request: 'खाता चाहिए? अनुरोध करें', foot: 'केवल स्थानीय लॉगिन' },
+  en: { access: 'AUTHORISED ACCESS', welcome: 'Welcome back', description: 'Sign in with your local investigator account to continue.', email: 'Work email', password: 'Passphrase', submit: 'Sign in securely', request: 'Need access? Request an account', foot: 'Local-only sign-in' },
+  hinglish: { access: 'AUTHORISED ACCESS · अधिकृत प्रवेश', welcome: 'Welcome back · फिर से स्वागत है', description: 'Sign in karein · आगे बढ़ने के लिए लॉगिन करें।', email: 'Work email · कार्य ईमेल', password: 'Passphrase · पासफ़्रेज़', submit: 'Sign in securely · सुरक्षित लॉगिन', request: 'Need access? · खाता चाहिए? Request karein · अनुरोध करें', foot: 'Local-only sign-in · केवल स्थानीय लॉगिन' },
+};
+function AuthPortal({ setupRequired, language, onLanguageChange, onAuthenticated }: { setupRequired: boolean; language: LoginLanguage; onLanguageChange: (language: LoginLanguage) => void; onAuthenticated: (user: AuthUser) => void }) {
   const [mode, setMode] = useState<'login' | 'signup'>(setupRequired ? 'signup' : 'login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -1119,6 +1126,7 @@ function AuthPortal({ setupRequired, onAuthenticated }: { setupRequired: boolean
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const copy = loginCopy[language];
 
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setError(''); setNotice(''); setBusy(true);
@@ -1138,27 +1146,28 @@ function AuthPortal({ setupRequired, onAuthenticated }: { setupRequired: boolean
 
   return <main className="auth-screen">
     <div className="auth-side-art">
-      <div className="auth-brand"><div className="brand-emblem"><ScanFace size={22} /></div><div><strong>DRISHTI</strong><span>CYBER CELL FORENSIC SUITE</span></div></div>
+      <div className="auth-brand"><img className="brand-logo" src="/assets/drishti-logo-original.png" alt="Drishti" /><div><strong>DRISHTI</strong><span>ATM video review</span></div></div>
       <div className="auth-art-copy"><span className="auth-kicker"><ShieldCheck size={15} /> RAJASTHAN POLICE PS04 PILOT</span><h1>Careful review.<br /><em>Clear evidence.</em></h1><p>Transaction-linked ATM suspect face extraction, 128-D local embeddings, and 4-stream surveillance analytics.</p></div>
       <div className="auth-art-foot"><LockKeyhole size={15} /> Evidence, models, and cryptographic seals stay offline on this device.</div>
     </div>
     <section className="auth-panel">
-      <div className="auth-mobile-brand"><div className="brand-emblem"><ScanFace size={22} /></div><strong>DRISHTI</strong></div>
+      <div className="auth-mobile-brand"><img className="brand-logo" src="/assets/drishti-logo-original.png" alt="Drishti" /><strong>DRISHTI</strong></div>
       <div className="auth-card">
-        <span className="auth-kicker">{setupRequired && mode === 'signup' ? 'INITIAL ADMINISTRATOR SETUP' : 'AUTHORISED ACCESS'}</span>
-        <h2>{mode === 'signup' ? (setupRequired ? 'Secure this workspace' : 'Request an account') : 'Welcome back'}</h2>
-        <p className="auth-description">{mode === 'signup' ? setupRequired ? 'Create the first administrator account. This account can approve future investigators.' : 'New accounts require administrator approval before accessing case material.' : 'Sign in with your local investigator account to continue.'}</p>
+        <div className="login-language-options" role="group" aria-label="Login language"><button type="button" aria-pressed={language === 'hi'} onClick={() => onLanguageChange('hi')}>हिन्दी</button><button type="button" aria-pressed={language === 'en'} onClick={() => onLanguageChange('en')}>English</button><button type="button" aria-pressed={language === 'hinglish'} onClick={() => onLanguageChange('hinglish')}>Hinglish</button></div>
+        <span className="auth-kicker">{setupRequired && mode === 'signup' ? 'INITIAL ADMINISTRATOR SETUP' : copy.access}</span>
+        <h2>{mode === 'signup' ? (setupRequired ? 'Secure this workspace' : 'Request an account') : copy.welcome}</h2>
+        <p className="auth-description">{mode === 'signup' ? setupRequired ? 'Create the first administrator account. This account can approve future investigators.' : 'New accounts require administrator approval before accessing case material.' : copy.description}</p>
         {notice && <div className="auth-notice" role="status"><CheckCircle2 size={17} />{notice}</div>}
         {error && <div className="auth-error" role="alert"><AlertCircle size={17} />{error}</div>}
         <form className="auth-form" onSubmit={(event) => void submit(event)}>
           {mode === 'signup' && <label htmlFor="auth-name">Full name<input id="auth-name" name="display_name" autoComplete="name" required minLength={2} maxLength={80} value={name} onChange={(event) => setName(event.target.value)} placeholder="Investigator name" /></label>}
-          <label htmlFor="auth-email">Work email<input id="auth-email" name="email" type="email" autoComplete="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} placeholder="officer@cybercell.gov.in" /></label>
-          <label htmlFor="auth-password">Passphrase<input id="auth-password" name="password" type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required minLength={mode === 'signup' ? 12 : 1} maxLength={256} value={password} onChange={(event) => setPassword(event.target.value)} placeholder={mode === 'signup' ? 'At least 12 characters' : 'Your passphrase'} /></label>
+          <label htmlFor="auth-email">{copy.email}<input id="auth-email" name="email" type="email" autoComplete="email" required maxLength={254} value={email} onChange={(event) => setEmail(event.target.value)} placeholder="officer@cybercell.gov.in" /></label>
+          <label htmlFor="auth-password">{copy.password}<input id="auth-password" name="password" type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required minLength={mode === 'signup' ? 12 : 1} maxLength={256} value={password} onChange={(event) => setPassword(event.target.value)} placeholder={mode === 'signup' ? 'At least 12 characters' : copy.password} /></label>
           {mode === 'signup' && <div className="auth-security-note"><Shield size={16} /> Passphrases are stored as salted scrypt hashes. No password recovery service is configured.</div>}
-          <button className="button button-primary auth-submit" type="submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={17} /> : <LockKeyhole size={16} />}{mode === 'signup' ? (setupRequired ? 'Create administrator account' : 'Request investigator access') : 'Sign in securely'}<ArrowRight size={16} /></button>
+          <button className="button button-primary auth-submit" type="submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={17} /> : <LockKeyhole size={16} />}{mode === 'signup' ? (setupRequired ? 'Create administrator account' : 'Request investigator access') : copy.submit}<ArrowRight size={16} /></button>
         </form>
         <div className="auth-switch">{mode === 'login' ? <>Need access? <button onClick={() => { setMode('signup'); setError(''); setNotice(''); }}>Request an account</button></> : <>Already authorised? <button onClick={() => { setMode('login'); setError(''); setNotice(''); }}>Return to sign in</button></>}</div>
-        <div className="auth-local-footer"><span className="live-dot" /> Local-only sign-in <span>·</span> Not an official Rajasthan Police system</div>
+        <div className="auth-local-footer"><span className="live-dot" /> {copy.foot} <span>·</span> Not an official Rajasthan Police system</div>
       </div>
     </section>
   </main>;

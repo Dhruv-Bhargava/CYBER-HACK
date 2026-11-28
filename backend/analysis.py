@@ -66,7 +66,7 @@ def model_status() -> dict[str, str]:
         "person": "OpenCV Zoo MediaPipe person detector (ONNX)" if PERSON_MODEL.is_file() else "OpenCV HOG fallback",
         "face": ("InsightFace SCRFD-10GF" if SCRFD_MODEL.is_file() else
                  "YuNet local weights" if FACE_MODEL.is_file() else "not installed"),
-        "embedding": "SFace 128-D local embeddings (ONNX)" if SFACE_MODEL.is_file() else "Histogram fallback",
+        "embedding": "SFace 128-D local embeddings (ONNX)" if SFACE_MODEL.is_file() else "Unavailable (install SFace model; no histogram identity fallback)",
     }
 
 
@@ -255,11 +255,9 @@ def _extract_embedding(roi: np.ndarray, face_row: np.ndarray, face_crop: np.ndar
             return [round(float(v), 6) for v in feature.tolist()], "sface_128d"
         except cv2.error:
             pass
-    gray = cv2.cvtColor(face_crop, cv2.COLOR_BGR2GRAY)
-    resized = cv2.resize(gray, (64, 64), interpolation=cv2.INTER_AREA)
-    hist = cv2.calcHist([resized], [0], None, [32], [0, 256]).flatten().astype(np.float32)
-    hist /= max(float(np.linalg.norm(hist)), 1e-6)
-    return hist.tolist(), "hist_32"
+    # Pixel histograms are not identity descriptors; storing them caused unrelated
+    # faces to appear similar. Keep the descriptor empty until the quality model loads.
+    return [], "unavailable"
 
 
 def descriptor_similarity(query_vec: list[float], cand_vec: list[float]) -> float | None:
@@ -334,12 +332,12 @@ def _occlusion_and_quality(
         lower_sat = float(lower_hsv[:, :, 1].mean())
         lower_std = float(lower.std())
 
-        # Surgical/cloth masks typically have much lower texture detail or saturated uniform fabric in lower half
-        if (upper_var > 25.0 and lower_var < upper_var * 0.38 and lower_std < 28.0) or (
-            lower_sat > 70.0 and lower_std < 32.0
-        ):
+        # Color and texture alone are unreliable mask evidence (e.g. beards, shadows,
+        # compression artifacts). Only emit a mask cue for a sharply bounded,
+        # near-uniform lower-face region with a strong texture drop.
+        if upper_var > 90.0 and lower_var < upper_var * 0.18 and lower_std < 16.0 and lower_sat > 24.0:
             flags.append("possible mask")
-            occlusion_penalty += 0.14
+            occlusion_penalty += 0.08
 
         # Check crown/forehead band above face inside person ROI for cap brim shadow or helmet dome
         crown_y1 = max(0, fy - int(fh * 0.45))
@@ -421,7 +419,7 @@ def run_analysis(analysis_id: str) -> None:
         shoulder_surf_frames = 0
         shoulder_surf_times: list[float] = []
         occlusion_alert_sent = False
-        embedding_type = "sface_128d" if SFACE_MODEL.is_file() else "hist_32"
+        embedding_type = "sface_128d" if SFACE_MODEL.is_file() else "unavailable"
 
         # Baseline keypad/card-slot ROI luminance/edge tracker for tampering/skimming review cue
         baseline_keypad_edges: float | None = None
@@ -499,7 +497,13 @@ def run_analysis(analysis_id: str) -> None:
                         continue
                     fx, fy, fw, fh = map(int, face_row[:4])
                     confidence = float(face_row[14])
-                    face = roi[max(0, fy) : min(roi.shape[0], fy + fh), max(0, fx) : min(roi.shape[1], fx + fw)]
+                    # Save a context crop around the detected face rather than clipping
+                    # exactly at the detector box; this keeps hairline/chin and preserves
+                    # native source pixels for review and enhancement.
+                    pad_x, pad_y = max(2, int(fw * 0.16)), max(2, int(fh * 0.16))
+                    cx1, cy1 = max(0, fx - pad_x), max(0, fy - pad_y)
+                    cx2, cy2 = min(roi.shape[1], fx + fw + pad_x), min(roi.shape[0], fy + fh + pad_y)
+                    face = roi[cy1:cy2, cx1:cx2]
                     if face.size == 0:
                         continue
                     left_eye_x, right_eye_x = float(face_row[4]), float(face_row[6])
@@ -510,7 +514,7 @@ def run_analysis(analysis_id: str) -> None:
                     if at_terminal:
                         score = min(100.0, round(score + 4.0, 1))
                     descriptor, embedding_type = _extract_embedding(roi, face_row, face)
-                    landmarks = face_row[4:14].reshape(5, 2) - (max(0, fx), max(0, fy))
+                    landmarks = face_row[4:14].reshape(5, 2) - (cx1, cy1)
                     metrics["landmarks"] = landmarks.tolist()
                     image_name = f"{uuid.uuid4().hex}.jpg"
                     image_path = store.CANDIDATES / image_name
@@ -518,7 +522,7 @@ def run_analysis(analysis_id: str) -> None:
                         continue
                     written_crops.add(image_path)
                     candidate_id = str(uuid.uuid4())
-                    abs_bbox = [x1 + max(0, fx), y1 + max(0, fy), x1 + min(roi.shape[1], fx + fw), y1 + min(roi.shape[0], fy + fh)]
+                    abs_bbox = [x1 + cx1, y1 + cy1, x1 + cx2, y1 + cy2]
                     found.append(
                         {
                             "id": candidate_id,

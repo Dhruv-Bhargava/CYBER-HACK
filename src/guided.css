@@ -220,6 +220,17 @@
   margin: 0;
 }
 
+.app-header { background: #061b3b; }
+.header-right { gap: 16px; font-size: 1rem; }
+.header-right button, .header-right a { font-size: .95rem; }
+.task > p { font-size: 1.1rem; }
+.fields label, .task > label, .person-review-note { font-size: 1rem; }
+.step-nav button { min-height: 48px; font-size: .95rem; }
+.step-nav button span { width: 28px; height: 28px; font-size: .8rem; }
+.primary, .secondary { font-size: 1rem; }
+input, select, textarea { font-size: 1rem; }
+small { font-size: .86rem; }
+
 .guided-track-picture .cross-camera-result,
 .guided-extra-clip .face-result-comparison {
   width: 100%;

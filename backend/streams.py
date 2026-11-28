@@ -611,7 +611,8 @@ class LocalSurveillanceManager:
             best_sim = 0.0
             for item in identities:
                 sim = analysis.descriptor_similarity(embedding, item["vec"])
-                if sim is not None and sim >= 0.56 and sim > best_sim:
+                # Conservative cosine threshold reduces accidental identity merges.
+                if sim is not None and sim >= 0.62 and sim > best_sim:
                     best_sim = sim
                     best_match = item
 

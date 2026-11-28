@@ -14,7 +14,13 @@ def quality(crop, detector, face_geometry=None):
     if face_geometry:
         landmarks, confidence = face_geometry
         points = np.asarray(landmarks, dtype=np.float32)
-        face = np.r_[pad, pad, width, height, (points + pad).ravel(), confidence]
+        # Stored landmarks are relative to the detected face inside a context crop;
+        # do not synthesize a box that includes hair/chin padding.
+        face_w = max(16.0, float(points[:, 0].max() - points[:, 0].min()) * 2.2)
+        face_h = max(16.0, float(points[:, 1].max() - points[:, 1].min()) * 2.5)
+        face_x = max(0.0, (width - face_w) / 2)
+        face_y = max(0.0, (height - face_h) / 2)
+        face = np.r_[pad + face_x, pad + face_y, face_w, face_h, (points + pad).ravel(), confidence]
     else:
         face = next((row for row in detector(padded) if analysis.usable_face_row(row)
                      and row[0] <= pad + width / 2 <= row[0] + row[2]
@@ -27,7 +33,7 @@ def quality(crop, detector, face_geometry=None):
 
 
 def enhance(crops: list[np.ndarray], scores: list[float], *, preserve_detail=False) -> tuple[np.ndarray, list[int]]:
-    """Keep the highest-ranked crop as the anchor and reject poor alignment."""
+    """Align same-person frames and blend only stable, pixel-agreeing areas."""
     anchor = crops[0]
     height, width = anchor.shape[:2]
     if scores[0] <= 0 or min(height, width) < 32:
@@ -45,7 +51,7 @@ def enhance(crops: list[np.ndarray], scores: list[float], *, preserve_detail=Fal
         try:
             score, transform = cv2.findTransformECC(
                 reference, gray, transform, cv2.MOTION_EUCLIDEAN,
-                (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 35, 1e-4),
+                (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 60, 1e-5), None, 5,
             )
         except cv2.error:
             continue
@@ -57,10 +63,10 @@ def enhance(crops: list[np.ndarray], scores: list[float], *, preserve_detail=Fal
         valid = cv2.warpAffine(np.ones((height, width), np.uint8), transform, (width, height),
                                flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP).astype(bool)
         difference = np.abs(aligned.astype(np.float32) - anchor).mean(axis=2)
-        compatible = valid & (difference <= 24)
+        compatible = valid & (difference <= 18)
         if compatible.mean() < .65:
             continue
-        weight = compatible[:, :, None].astype(np.float32) * (.25 * scores[index] / scores[0])
+        weight = compatible[:, :, None].astype(np.float32) * min(.24, .16 * scores[index] / max(scores[0], 1)) * float(score)
         pixels += aligned * weight
         weights += weight
         used.append(index)
@@ -68,10 +74,9 @@ def enhance(crops: list[np.ndarray], scores: list[float], *, preserve_detail=Fal
             break
     blended = pixels / weights
     if preserve_detail and len(used) >= 4:
-        # Apply the agreed low-frequency correction while retaining the anchor's edges.
+        # Keep the anchor's detail where additional frames do not agree.
         original = anchor.astype(np.float32)
-        correction = cv2.GaussianBlur(blended - original, (0, 0), 1.1)
-        blended = original + correction * (weights > 1)
+        blended = np.where(weights > 1.02, blended, original)
         if blended.mean() < 115:
             blended += max(0.0, min(8.0, 250.0 - float(np.percentile(blended, 99.5))))
     return np.clip(np.rint(blended), 0, 255).astype(np.uint8), used

@@ -168,6 +168,7 @@ export default function App() {
     go(7);
   });
   const search = () => void run(async () => { if (draft.selectedId) { const result = await api.search(draft.selectedId); setMatches(result.matches); } go(8); });
+  const scanMode = analysis?.result.scanMode ?? (draft.quickScan ? 'quick' : 'detailed');
 
   if (loading) return <main className="center"><p>Drishti khul raha hai…</p></main>;
   if (!user) return <main className="auth-layout">
@@ -227,7 +228,7 @@ export default function App() {
     </div><button className="primary" disabled={busy || !draft.transactionTime || draft.timeMode === 'absolute' && !draft.clipStart} onClick={scan}>{busy ? 'Scan shuru ho raha hai…' : 'Video scan karein →'}</button><Back onClick={() => go(3)} /></section>}
     {draft.step === 5 && <section className="task">
       <h1>{analysis?.status === 'completed' ? 'Video scan poora hua' : analysis?.status === 'failed' ? 'Video scan poora nahi hua' : 'Video scan ho raha hai'}</h1>
-      <p>{draft.quickScan ? 'Quick scan' : 'Detailed scan'} · {draft.transactionTime} ke aas paas ±{draft.windowSeconds} sec.</p>
+      <p>{scanMode === 'quick' ? 'Quick scan' : 'Detailed scan'} · {draft.transactionTime} ke aas paas ±{draft.windowSeconds} sec.</p>
       <div className="scan-box" role="status">
         {analysis?.status === 'completed' ? <strong>{analysis.result.peopleSeen || 0} person tracks · {analysis.candidates.length} face frames</strong>
           : analysis?.status === 'failed' ? <strong>{analysis.error}</strong>
