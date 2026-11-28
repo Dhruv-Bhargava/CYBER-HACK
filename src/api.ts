@@ -88,6 +88,14 @@ export type AiIllustration = {
   model: string;
 };
 
+export type GeminiBrowserJob = {
+  jobId: string;
+  stage: 'opening' | 'login' | 'uploading' | 'generating' | 'manual_result' | 'completed' | 'failed';
+  message?: string;
+  imageUrl?: string;
+  label?: string;
+};
+
 export type FaceVisibility = 'visible' | 'covered' | 'unavailable';
 export type FootageObservation = {
   id: string;
@@ -401,6 +409,14 @@ function uploadRequest(file: File, cameraId: string, replaceClipId: string, onPr
 }
 
 export const api = {
+  startGeminiBrowser: (candidateIds: string[]) => request<GeminiBrowserJob>('/gemini-browser/jobs', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ candidate_ids: candidateIds, same_person_confirmed: true, gemini_transfer_confirmed: true }),
+  }),
+  geminiBrowserJob: (jobId: string) => request<GeminiBrowserJob>(`/gemini-browser/jobs/${jobId}`),
+  importGeminiImage: (jobId: string, file: File) => request<{ accepted: boolean }>(`/gemini-browser/jobs/${jobId}/image`, {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+  }),
   generateAiIllustration: (candidateIds: string[]) => request<AiIllustration>('/face-illustration', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

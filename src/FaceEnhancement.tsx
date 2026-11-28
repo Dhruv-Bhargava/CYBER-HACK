@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import './face-comparison.css';
-import { api, type AiIllustration, type Analysis, type Candidate, type FaceEnhancement } from './api';
+import { api, type AiIllustration, type Analysis, type Candidate, type FaceEnhancement, type GeminiBrowserJob } from './api';
 
 export default function CrossCameraFaceReview({ analyses, initialCandidateId }: { analyses: Analysis[]; initialCandidateId?: string }) {
   const [ids, setIds] = useState<string[]>(initialCandidateId ? [initialCandidateId] : []);
@@ -140,8 +140,38 @@ export function TrackFacePicture({ analysis, frames, onResult }: { analysis: Ana
   const [aiBusy, setAiBusy] = useState(false);
   const [aiError, setAiError] = useState('');
   const [aiResult, setAiResult] = useState<AiIllustration | null>(null);
+  const [geminiIds, setGeminiIds] = useState<string[]>(() => [...frames].sort((a, b) => b.score - a.score).slice(0, 2).map((frame) => frame.id));
+  const [geminiConsent, setGeminiConsent] = useState(false);
+  const [geminiJobId, setGeminiJobId] = useState('');
+  const [geminiJob, setGeminiJob] = useState<GeminiBrowserJob | null>(null);
+  const [geminiBusy, setGeminiBusy] = useState(false);
+  const [geminiError, setGeminiError] = useState('');
   const track = String(frames[0].trackId).padStart(2, '0');
   const scope = frames.every((frame) => frame.reviewStatus === 'selected') ? 'marked' : 'available';
+
+  useEffect(() => {
+    if (!geminiJobId) return;
+    let active = true;
+    let timer: number | undefined;
+    const poll = async () => {
+      try {
+        const job = await api.geminiBrowserJob(geminiJobId);
+        if (!active) return;
+        setGeminiJob(job);
+        if (job.stage === 'completed' || job.stage === 'failed') {
+          setGeminiBusy(false);
+          setGeminiJobId('');
+        } else timer = window.setTimeout(() => void poll(), 2000);
+      } catch (cause) {
+        if (!active) return;
+        setGeminiError(cause instanceof Error ? cause.message : 'Gemini status nahi mila.');
+        setGeminiBusy(false);
+        setGeminiJobId('');
+      }
+    };
+    void poll();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [geminiJobId]);
 
   async function generate() {
     setBusy(true);
@@ -176,6 +206,30 @@ export function TrackFacePicture({ analysis, frames, onResult }: { analysis: Ana
     }
   }
 
+  async function startGemini() {
+    setGeminiBusy(true);
+    setGeminiError('');
+    setGeminiJob(null);
+    try {
+      const job = await api.startGeminiBrowser(geminiIds);
+      setGeminiJob(job);
+      setGeminiJobId(job.jobId);
+    } catch (cause) {
+      setGeminiError(cause instanceof Error ? cause.message : 'Gemini browser shuru nahi hua.');
+      setGeminiBusy(false);
+    }
+  }
+
+  async function importGemini(file?: File) {
+    if (!file || !geminiJobId) return;
+    setGeminiError('');
+    try {
+      await api.importGeminiImage(geminiJobId, file);
+    } catch (cause) {
+      setGeminiError(cause instanceof Error ? cause.message : 'Image import nahi hui.');
+    }
+  }
+
   return (
     <section className="track-face-picture" aria-label="Best picture for this track">
       <h3>Best picture for Track {track}</h3>
@@ -203,6 +257,27 @@ export function TrackFacePicture({ analysis, frames, onResult }: { analysis: Ana
         {aiResult && <figure className="ai-generated-result"><img src={aiResult.imageUrl} alt="AI generated speculative face illustration, not CCTV evidence" />
           <figcaption><strong>AI GENERATED · CCTV evidence nahi</strong><p>Front aur side views AI ke anumaan hain. Original video frames hi jaanch ka source hain.</p>
             <a href={aiResult.imageUrl} download="drishti-ai-illustration-not-evidence.png">Label wali AI tasveer download karein</a></figcaption></figure>}
+        <details className="gemini-browser-option"><summary>Gemini browser se AI tasveer banayein</summary>
+          <p>Do original face frames chunein. Local Chrome browser mein Gemini khulega; zaroorat ho to aap khud login karein. Browser login isi machine ke private profile mein rahega.</p>
+          <div className="gemini-frame-selects">{[0, 1].map((index) => <label key={index}>Frame {index + 1}
+            <select value={geminiIds[index] || ''} disabled={geminiBusy} onChange={(event) => setGeminiIds((current) => {
+              const next = [...current]; next[index] = event.target.value; return next;
+            })}>{[...frames].sort((a, b) => b.score - a.score).slice(0, 8).map((frame) =>
+              <option key={frame.id} value={frame.id}>{frame.timeLabel} · Quality {Math.round(frame.score)}/100</option>)}</select></label>)}</div>
+          <label className="cross-camera-confirm"><input type="checkbox" checked={geminiConsent} disabled={geminiBusy} onChange={(event) => setGeminiConsent(event.target.checked)} />
+            Main in do face frames ko Gemini (Google) par bhejne ke liye sehmat hoon. Chat aur images Google account mein save ho sakte hain. AI image evidence ya identity proof nahi hai.</label>
+          <button type="button" className="button button-outline button-compact cross-camera-action"
+            disabled={!confirmed || !geminiConsent || geminiIds.length !== 2 || geminiIds[0] === geminiIds[1] || geminiBusy}
+            onClick={() => void startGemini()}>{geminiBusy ? 'Gemini browser chal raha hai…' : 'Gemini mein do frames bhejein'}</button>
+          {geminiJob && <p role="status">{geminiJob.message || 'Gemini browser khul raha hai…'}</p>}
+          {geminiJob && ['generating', 'manual_result'].includes(geminiJob.stage) && <label className="gemini-manual-import">Agar image browser mein ban gayi hai par yahan nahi dikhi, use download karke yahan chunein.
+            <input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void importGemini(event.target.files?.[0])} /></label>}
+          {geminiError && <p role="alert">{geminiError}</p>}
+          {geminiJob?.stage === 'failed' && <p role="alert">{geminiJob.message}</p>}
+          {geminiJob?.stage === 'completed' && geminiJob.imageUrl && <figure className="ai-generated-result"><img src={geminiJob.imageUrl} alt="Gemini AI-generated speculative face illustration, not CCTV evidence" />
+            <figcaption><strong>AI GENERATED · CCTV evidence nahi</strong><p>Side views AI ke anumaan hain. Original frames alag rakhein.</p>
+              <a href={geminiJob.imageUrl} download="drishti-gemini-ai-not-evidence.png">Label wali AI tasveer download karein</a></figcaption></figure>}
+        </details>
       </div>
     </section>
   );
