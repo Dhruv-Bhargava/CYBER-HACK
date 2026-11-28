@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import './face-comparison.css';
-import { api, type Analysis, type Candidate, type FaceEnhancement } from './api';
+import { api, type AiIllustration, type Analysis, type Candidate, type FaceEnhancement } from './api';
 
 export default function CrossCameraFaceReview({ analyses, initialCandidateId }: { analyses: Analysis[]; initialCandidateId?: string }) {
   const [ids, setIds] = useState<string[]>(initialCandidateId ? [initialCandidateId] : []);
@@ -135,6 +135,11 @@ export function TrackFacePicture({ analysis, frames, onResult }: { analysis: Ana
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<FaceEnhancement | null>(null);
+  const [aiIds, setAiIds] = useState<string[]>(() => [...frames].sort((a, b) => b.score - a.score).slice(0, 4).map((frame) => frame.id));
+  const [cloudConsent, setCloudConsent] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [aiResult, setAiResult] = useState<AiIllustration | null>(null);
   const track = String(frames[0].trackId).padStart(2, '0');
   const scope = frames.every((frame) => frame.reviewStatus === 'selected') ? 'marked' : 'available';
 
@@ -153,6 +158,24 @@ export function TrackFacePicture({ analysis, frames, onResult }: { analysis: Ana
     }
   }
 
+  function toggleAiFrame(id: string) {
+    setAiIds((current) => current.includes(id) ? current.filter((item) => item !== id) : current.length < 4 ? [...current, id] : current);
+    setAiResult(null);
+  }
+
+  async function generateAi() {
+    setAiBusy(true);
+    setAiError('');
+    setAiResult(null);
+    try {
+      setAiResult(await api.generateAiIllustration(aiIds));
+    } catch (cause) {
+      setAiError(cause instanceof Error ? cause.message : 'AI image nahi ban saki.');
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
   return (
     <section className="track-face-picture" aria-label="Best picture for this track">
       <h3>Best picture for Track {track}</h3>
@@ -166,6 +189,21 @@ export function TrackFacePicture({ analysis, frames, onResult }: { analysis: Ana
       {busy && <span className="sr-only" role="status">Checking frame quality</span>}
       {error && <p role="alert">{error}</p>}
       {result && <FaceResult result={result} sources={[analysis]} />}
+      <div className="ai-illustration">
+        <h4>AI tasveer (optional)</h4>
+        <p>2–4 frames chunein. Inhe Cloudflare par bhejkar front aur side view ki AI illustration banegi. Side views AI ka andaaza hain; asli chehra ya pehchaan ka saboot nahi.</p>
+        <div className="ai-frame-picker">{[...frames].sort((a, b) => b.score - a.score).slice(0, 8).map((frame) =>
+          <label key={frame.id}><input type="checkbox" checked={aiIds.includes(frame.id)} disabled={aiBusy || (!aiIds.includes(frame.id) && aiIds.length >= 4)} onChange={() => toggleAiFrame(frame.id)} />
+            <img src={frame.imageUrl} alt={`Original CCTV face at ${frame.timeLabel}`} loading="lazy" /><span>{frame.timeLabel}</span></label>)}</div>
+        <label className="cross-camera-confirm"><input type="checkbox" checked={cloudConsent} disabled={aiBusy} onChange={(event) => setCloudConsent(event.target.checked)} />
+          Main samajhta/samajhti hoon ki chune hue CCTV face frames Cloudflare ko bheje jayenge. AI tasveer evidence ya identity proof nahi hai.</label>
+        <button type="button" className="button button-outline button-compact cross-camera-action" disabled={!confirmed || !cloudConsent || aiIds.length < 2 || aiBusy}
+          onClick={() => void generateAi()}>{aiBusy ? 'AI tasveer ban rahi hai…' : 'AI illustration banayein'}</button>
+        {aiError && <p role="alert">{aiError}</p>}
+        {aiResult && <figure className="ai-generated-result"><img src={aiResult.imageUrl} alt="AI generated speculative face illustration, not CCTV evidence" />
+          <figcaption><strong>AI GENERATED · CCTV evidence nahi</strong><p>Front aur side views AI ke anumaan hain. Original video frames hi jaanch ka source hain.</p>
+            <a href={aiResult.imageUrl} download="drishti-ai-illustration-not-evidence.png">Label wali AI tasveer download karein</a></figcaption></figure>}
+      </div>
     </section>
   );
 }

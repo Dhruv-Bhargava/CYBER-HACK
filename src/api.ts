@@ -81,6 +81,13 @@ export type FaceEnhancement = {
   fallbackReason: string | null;
 };
 
+export type AiIllustration = {
+  imageUrl: string;
+  label: string;
+  sourceCandidateIds: string[];
+  model: string;
+};
+
 export type FaceVisibility = 'visible' | 'covered' | 'unavailable';
 export type FootageObservation = {
   id: string;
@@ -394,6 +401,11 @@ function uploadRequest(file: File, cameraId: string, replaceClipId: string, onPr
 }
 
 export const api = {
+  generateAiIllustration: (candidateIds: string[]) => request<AiIllustration>('/face-illustration', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ candidate_ids: candidateIds, same_person_confirmed: true, cloud_transfer_confirmed: true }),
+  }),
   enhanceFaces: (candidateIds: string[], singleTrack = false) => request<FaceEnhancement>('/face-enhancement', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
