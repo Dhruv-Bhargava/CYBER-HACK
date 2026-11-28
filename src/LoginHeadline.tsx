@@ -1,3 +1,5 @@
+import '@fontsource/noto-sans-devanagari/700.css';
+import './login-headline.css';
 import { useEffect, useState } from 'react';
 
 const phrases = [

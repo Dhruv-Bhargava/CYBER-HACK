@@ -1,0 +1,34 @@
+.drishti-logo {
+  --logo-ink: #071e41;
+  --logo-accent: #a65b05;
+  --logo-ink-mask: url('/assets/drishti-mark-ink.svg');
+  --logo-accent-mask: url('/assets/drishti-mark-accent.svg');
+  position: relative;
+  display: inline-block;
+  flex: 0 0 auto;
+  width: clamp(38px, 5vw, 54px);
+  aspect-ratio: 680 / 615;
+  vertical-align: middle;
+}
+.drishti-logo--full {
+  --logo-ink-mask: url('/assets/drishti-full-ink.svg');
+  --logo-accent-mask: url('/assets/drishti-full-accent.svg');
+  width: min(100%, 260px);
+  aspect-ratio: 1290 / 884;
+}
+.drishti-logo[data-logo-tone='light'],
+[data-theme='dark'] .drishti-logo[data-logo-tone='auto'] {
+  --logo-ink: #f6f9ff;
+  --logo-accent: #f8b443;
+}
+.drishti-logo > span { position: absolute; inset: 0; mask: center / contain no-repeat; }
+.drishti-logo .drishti-logo-ink { background: var(--logo-ink); mask-image: var(--logo-ink-mask); }
+.drishti-logo .drishti-logo-accent { background: var(--logo-accent); mask-image: var(--logo-accent-mask); }
+.drishti-logo--entrance { animation: logo-depth-in 680ms cubic-bezier(.22,.72,.35,1) both; }
+@keyframes logo-depth-in {
+  from { transform: perspective(560px) rotateY(-24deg) rotateX(8deg); }
+  to { transform: perspective(560px) rotateY(0) rotateX(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drishti-logo--entrance { animation: none; }
+}

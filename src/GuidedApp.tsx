@@ -1,3 +1,4 @@
+import Logo from './Logo';
 import { useEffect, useRef, useState } from 'react';
 import LoginHeadline from './LoginHeadline';
 import { api, MAX_CLIP_BYTES, type Analysis, type AuthUser, type Candidate, type Clip, type FaceEnhancement, formatDuration, formatBytes } from './api';
@@ -173,9 +174,9 @@ export default function App() {
   if (loading) return <main className="center"><p>Drishti khul raha hai…</p></main>;
   if (!user) return <main className="auth-layout">
     <div className="auth-brand">
-      <img src="/assets/drishti-logo-original.png" alt="Drishti Digital Forensics" />
+      <Logo variant="full" entrance />
       <LoginHeadline />
-      <p>ATM video ko step by step dekhein aur apni jaanch record karein.</p>
+      <p>ATM footage dekhein aur apni jaanch ki details record karein.</p>
     </div>
     <div className="auth-box">
       <span className="overline">Local access</span>
@@ -200,7 +201,7 @@ export default function App() {
     </div>
   </main>;
 
-  return <div className="shell"><header className="app-header"><div className="brand"><img src="/assets/drishti-logo-original.png" alt="Drishti Digital Forensics" /><span>Drishti</span></div><span className="header-case">{draft.caseNumber || 'Naya case'}</span><div className="header-right"><button onClick={() => setHelpOpen(true)}>Help / FAQ</button><a href="/legacy?tab=desk">Advanced tools</a><span>{user.displayName}</span><button onClick={() => void run(async () => { await api.authLogout(); setUser(null); })}>Log out</button></div></header><div className="app-body"><nav className="step-nav" aria-label="Case steps"><p>Jaanch ka raasta</p>{steps.slice(1).map((name, index) => <button key={name} disabled={index + 1 > draft.step || index + 1 === 5 && !draft.analysisId} className={draft.step === index + 1 ? 'active' : ''} onClick={() => go(index + 1)}><span>{index + 1}</span>{name}</button>)}</nav><main className="work"><div className="work-top"><span>STEP {draft.step} / 9</span><button onClick={() => { if (window.confirm('Naya case shuru karein? Is screen ka saved progress hat jayega.')) { setDraft(fresh); setAnalysis(null); setMatches([]); } }}>Naya case</button></div>{error && <div role="alert" className="error">{error}</div>}
+  return <div className="shell"><header className="app-header"><div className="brand"><Logo tone="light" /><span>Drishti</span></div><span className="header-case">{draft.caseNumber || 'Naya case'}</span><div className="header-right"><button onClick={() => setHelpOpen(true)}>Help / FAQ</button><a href="/legacy?tab=desk">Advanced tools</a><span>{user.displayName}</span><button onClick={() => void run(async () => { await api.authLogout(); setUser(null); })}>Log out</button></div></header><div className="app-body"><nav className="step-nav" aria-label="Case steps"><p>Jaanch ka raasta</p>{steps.slice(1).map((name, index) => <button key={name} disabled={index + 1 > draft.step || index + 1 === 5 && !draft.analysisId} className={draft.step === index + 1 ? 'active' : ''} onClick={() => go(index + 1)}><span>{index + 1}</span>{name}</button>)}</nav><main className="work"><div className="work-top"><span>STEP {draft.step} / 9</span><button onClick={() => { if (window.confirm('Naya case shuru karein? Is screen ka saved progress hat jayega.')) { setDraft(fresh); setAnalysis(null); setMatches([]); } }}>Naya case</button></div>{error && <div role="alert" className="error">{error}</div>}
     {draft.step === 1 && <section className="task"><h1>Naya case shuru karein</h1><p>Case number aur ATM ID likhein. Baaki cheezein agle screens par aayengi.</p><div className="fields"><label>Case number<input value={draft.caseNumber} onChange={(e) => update({ caseNumber: e.target.value })} placeholder="Jaise FIR-2026-014" maxLength={40} /></label><label>ATM ID<input value={draft.atmId} onChange={(e) => update({ atmId: e.target.value })} placeholder="Jaise ATM-014" maxLength={40} /></label></div><button className="primary" disabled={!draft.caseNumber.trim() || !draft.atmId.trim()} onClick={() => go(2)}>Aage badhein <span>→</span></button></section>}
     {draft.step === 2 && <section className="task">
       <h1>Video chunein</h1>

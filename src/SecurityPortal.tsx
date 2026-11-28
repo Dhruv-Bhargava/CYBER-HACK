@@ -1,3 +1,4 @@
+import Logo from './Logo';
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle, ArrowRight, BadgeCheck, Bell, Check, CheckCircle2, Clock3,
@@ -67,7 +68,7 @@ export default function SecurityPortal() {
   if (loading) {
     return (
       <div className="auth-loading">
-        <div className="brand-emblem sec-emblem"><ShieldAlert size={22} /></div>
+        <Logo />
         <strong>DRISHTI SECURITY PORTAL</strong>
         <span>Connecting to Escalation Service…</span>
       </div>
@@ -187,7 +188,7 @@ function PortalAuthScreen({ onAuthenticated, onToast, toast }: {
     <main className="auth-screen">
       <div className="auth-side-art sec-side-art">
         <div className="auth-brand">
-          <div className="brand-emblem sec-emblem"><ShieldAlert size={22} /></div>
+          <Logo tone="light" />
           <div><strong>SECURITY &amp; ESCALATION PORTAL</strong><span>GUARD · ATM ADMIN · GOVT RESPONSE TIER</span></div>
         </div>
         <div className="auth-art-copy">
@@ -373,7 +374,7 @@ function PortalWorkspace({ user, onUserUpdate, onSignOut, toast, onToast }: {
         <div className="top-nav-inner">
           <div className="top-utility-row">
             <div className="brand-lockup">
-              <img className="brand-logo" src="/assets/drishti-logo-original.png" alt="Drishti" />
+              <Logo tone="light" />
               <div>
                 <strong>Drishti</strong>
                 <span>Security &amp; alerts · {ROLE_LABELS[user.role]}</span>
