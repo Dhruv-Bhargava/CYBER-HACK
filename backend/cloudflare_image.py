@@ -36,6 +36,24 @@ def _reference(crop: np.ndarray) -> bytes:
     return encoded.tobytes()
 
 
+def label_image(image_bytes: bytes) -> bytes:
+    """Embed a visible warning in downloaded AI images, regardless of provider."""
+    if len(image_bytes) > 15_000_000:
+        raise ValueError("Image is too large")
+    frame = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        raise ValueError("Invalid image")
+    height, width = frame.shape[:2]
+    band = max(46, round(height * 0.075))
+    labelled = cv2.copyMakeBorder(frame, 0, band, 0, 0, cv2.BORDER_CONSTANT, value=(15, 32, 53))
+    cv2.putText(labelled, NOTICE, (max(12, width // 35), height + band // 2 + 7),
+                cv2.FONT_HERSHEY_SIMPLEX, min(0.9, width / 1050), (255, 255, 255), 2, cv2.LINE_AA)
+    ok, encoded = cv2.imencode(".png", labelled)
+    if not ok:
+        raise ValueError("Could not label the AI image")
+    return encoded.tobytes()
+
+
 def generate(crops: list[np.ndarray]) -> bytes:
     account, token = config()
     if not 2 <= len(crops) <= 4:
@@ -71,19 +89,6 @@ def generate(crops: list[np.ndarray]) -> bytes:
         raise RuntimeError("Cloudflare did not return an image. Check account access and model permissions.")
     try:
         image_bytes = base64.b64decode(image, validate=True)
-        if len(image_bytes) > 15_000_000:
-            raise ValueError("Image is too large")
-        frame = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
-        if frame is None:
-            raise ValueError("Invalid image")
+        return label_image(image_bytes)
     except (ValueError, cv2.error):
         raise RuntimeError("Cloudflare returned an unreadable image.") from None
-    height, width = frame.shape[:2]
-    band = max(46, round(height * 0.075))
-    labelled = cv2.copyMakeBorder(frame, 0, band, 0, 0, cv2.BORDER_CONSTANT, value=(15, 32, 53))
-    cv2.putText(labelled, NOTICE, (max(12, width // 35), height + band // 2 + 7),
-                cv2.FONT_HERSHEY_SIMPLEX, min(0.9, width / 1050), (255, 255, 255), 2, cv2.LINE_AA)
-    ok, encoded = cv2.imencode(".png", labelled)
-    if not ok:
-        raise RuntimeError("Could not label the AI image.")
-    return encoded.tobytes()
