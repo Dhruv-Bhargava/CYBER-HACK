@@ -51,10 +51,8 @@ def transaction_offset(analysis: dict) -> int:
         raise ValueError("Enter the CCTV clip start timestamp to link an absolute bank transaction time.")
     transaction = datetime.fromisoformat(analysis["transaction_time"].replace("Z", "+00:00"))
     clip_start = datetime.fromisoformat(analysis["clip_start_time"].replace("Z", "+00:00"))
-    if transaction.tzinfo is None and clip_start.tzinfo is not None:
-        clip_start = clip_start.replace(tzinfo=None)
-    elif transaction.tzinfo is not None and clip_start.tzinfo is None:
-        transaction = transaction.replace(tzinfo=None)
+    if (transaction.tzinfo is None) != (clip_start.tzinfo is None):
+        raise ValueError("Use the same timezone basis for the transaction and CCTV clip start timestamps.")
     offset = int((transaction - clip_start).total_seconds())
     if offset < 0:
         raise ValueError("Transaction time is before the clip start. Check both timestamps.")
@@ -317,6 +315,7 @@ def _occlusion_and_quality(
 
     # Inter-ocular distance check
     eye_dist = math.hypot(float(face_row[4]) - float(face_row[6]), float(face_row[5]) - float(face_row[7]))
+    resolution_score = min(100.0, eye_dist / 24.0 * 100.0)
     if eye_dist < 18.0:
         flags.append("low resolution")
 
@@ -361,7 +360,8 @@ def _occlusion_and_quality(
         + 0.14 * size_score
         + 0.12 * confidence
     )
-    score = max(0.0, raw_score * (1.0 - occlusion_penalty))
+    resolution_penalty = max(0.0, min(0.30, (24.0 - eye_dist) / 24.0 * 0.30))
+    score = max(0.0, raw_score * (1.0 - occlusion_penalty) * (1.0 - resolution_penalty))
 
     metrics = {
         "sharpness": round(sharp_score * 100),
@@ -369,6 +369,7 @@ def _occlusion_and_quality(
         "faceSize": round(size_score * 100),
         "pose": round(pose_score * 100),
         "confidence": round(confidence * 100),
+        "resolution": round(resolution_score),
         "occlusionFree": round(max(0.0, 1.0 - occlusion_penalty * 3.0) * 100),
     }
     return round(score, 1), metrics, flags
@@ -519,6 +520,8 @@ def run_analysis(analysis_id: str) -> None:
                     descriptor, embedding_type = _extract_embedding(roi, face_row, face)
                     landmarks = face_row[4:14].reshape(5, 2) - (cx1, cy1)
                     metrics["landmarks"] = landmarks.tolist()
+                    metrics["landmarkWidth"] = int(face.shape[1])
+                    metrics["landmarkHeight"] = int(face.shape[0])
                     image_name = f"{uuid.uuid4().hex}.jpg"
                     image_path = store.CANDIDATES / image_name
                     if not cv2.imwrite(str(image_path), face, [cv2.IMWRITE_JPEG_QUALITY, 93]):
@@ -565,7 +568,7 @@ def run_analysis(analysis_id: str) -> None:
                 if track_id > 0:
                     accepted_tracks.add(track_id)
                 prior = next(
-                    (c for c in candidates if candidate["track_id"] != 0 and c["track_id"] == candidate["track_id"] and candidate["time"] - c["time"] < 1.5),
+                    (c for c in candidates if candidate["track_id"] != 0 and c["track_id"] == candidate["track_id"] and abs(candidate["time"] - c["time"]) < 0.001),
                     None,
                 )
                 if prior is None:
@@ -583,7 +586,6 @@ def run_analysis(analysis_id: str) -> None:
                 last_progress = time.monotonic()
 
         candidates.sort(key=lambda item: item["score"], reverse=True)
-        candidates = candidates[:40]
 
         suspicious_alerts: list[dict] = []
         if shoulder_surf_frames >= 2:
@@ -647,8 +649,8 @@ def run_analysis(analysis_id: str) -> None:
             for c in candidates:
                 db.execute(
                     """INSERT INTO candidates(id, analysis_id, clip_id, frame_seconds, track_id, score,
-                       sharpness, illumination, face_size, pose, confidence, flags_json, image_path, descriptor_json, bbox_json)
-                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       sharpness, illumination, face_size, pose, confidence, flags_json, image_path, descriptor_json, bbox_json, metrics_json)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                     (
                         c["id"],
                         analysis_id,
@@ -665,6 +667,7 @@ def run_analysis(analysis_id: str) -> None:
                         c["image_path"],
                         json.dumps(c["descriptor"]),
                         json.dumps(c["bbox"]),
+                        json.dumps(c["metrics"]),
                     ),
                 )
             db.execute(

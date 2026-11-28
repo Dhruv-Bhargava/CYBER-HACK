@@ -1,10 +1,8 @@
 # Drishti Tool — Guided ATM Video Investigation
 
-The advanced dashboard opens at `/`. The simple Hinglish case path is at `/guide`: **Login → Naya case → Video upload → File check → Transaction → Scan → Person chunein → Best frames → Dusri clips → Evidence sheet**. Each guide screen has one main task. The specialist workspace also remains at `/legacy?tab=desk`, and the security portal at `/security-portal`.
+The advanced dashboard opens at `/`. The retired `/guide` route redirects to the dashboard. The specialist workspace also remains at `/legacy?tab=desk`, and the security portal at `/security-portal`.
 
-Optional AI illustration: add `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` to an ignored local `.env`, then start with `start-tool.ps1`. In person review, an officer can select 2–4 frames from one track, confirm they show the same person, and explicitly consent to sending those face crops to Cloudflare Workers AI FLUX.2 [dev]. The output is visibly marked **AI GENERATED - NOT CCTV EVIDENCE**. Generated side profiles are guesses; original frames remain separate, and this illustration is not used for matching or evidence-sheet export. Without cloud configuration, local review still works.
-
-Gemini browser option: choose 2–8 frames from one person track, confirm and consent to Google transfer, then select **Frames auto upload karke banayein**. Drishti launches a controlled session of the Windows default Firefox, Chrome, or Edge browser. Sign in to Gemini yourself if needed; Drishti then attempts to upload the selected crops, send the prompt, and display a stamped result. This uses a separate local browser profile under ignored `backend/data/`, so your normal browser login is not read. Gemini page changes or sign-in restrictions can break automation. Use **Manual handoff kholein** to export only the selected frames and prompt, then import the result. The output is labelled **AI GENERATED - NOT CCTV EVIDENCE** and never used for matching or evidence-sheet export. Run `start-tool.ps1 -Setup` after updating to install Selenium; the browser driver may be fetched on first use.
+Face review and enhancement run locally. Original CCTV frames remain unchanged, and locally enhanced review images are labelled separately from source evidence.
 
 **Windows quick start** from PowerShell in this repository:
 
@@ -20,7 +18,7 @@ The detailed capabilities below describe the retained advanced tools and backend
 
 **Drishti** is a local-first video analytics and forensic evidence review workstation built for **Rajasthan Police Cyber Security Hackathon 2026 — PS04 (ATM CCTV Suspect Face Extraction for Card & ATM Fraud Investigation)**.
 
-It ingests ATM CCTV footage (including proprietary DVR/NVR exports), links clips to bank transaction timestamps or Electronic Journal (EJ) logs, tracks people inside the ATM keypad/cash-slot zone, ranks the clearest candidate face frames with occlusion/quality flags, searches across clips via **SFace 128-D** deep face embeddings, and exports **BSA Section 63 Certificates**, **Sealed PDF Evidence Sheets**, **DPDP Bystander-Redacted Frames**, and **Offline Forensic Case Bundles (`.zip`)**.
+It ingests ATM CCTV footage (including proprietary DVR/NVR exports), links clips to bank transaction timestamps or Electronic Journal (EJ) logs, tracks people inside the ATM keypad/cash-slot zone, ranks candidate face frames with occlusion/quality flags, searches across clips via **SFace 128-D** face embeddings, and exports **Forensic Evidence Sheets**, CSV/JSON manifests, and **DPDP Bystander-Redacted Frames**.
 
 Alongside the primary PS04 clip-forensic workflow, Drishti includes a sandboxed **Local Real-Time AI Console** (`Real-time AI`) capable of monitoring local clips, USB cameras, or Android IP Webcams—automatically collecting face evidence & suspicious incident snapshots into SQLite and alerting when the same person returns repeatedly.
 
@@ -51,10 +49,9 @@ Alongside the primary PS04 clip-forensic workflow, Drishti includes a sandboxed 
 - **Labelled Enhancement (`/api/candidates/{id}/enhanced`):** Toggle **Original Raw** vs. deterministic **Enhanced (2× Lanczos4 + CLAHE + bilateral + unsharp)** — non-generative and clearly watermarked as a review aid.
 - **DPDP Bystander Privacy Redaction (`/api/candidates/{id}/frame-redacted`):** Generates a downloadable **Privacy Frame** that Gaussian-blurs bystanders outside the target suspect while preserving the selected candidate and SHA-256 provenance.
 - **Court & Compliance Exports:**
-  - **Sealed PDF Evidence Sheet (`/api/evidence/{id}.pdf`):** Summarizes transaction link, dossier fields, ranked crops, quality metrics, flags, and SHA-256 hashes.
-  - **BSA Section 63 Electronic Record Certificate PDF (`/api/evidence/{id}/bsa63.pdf`):** Generates a statutory Section 63 Bharatiya Sakshya Adhiniyam 2023 certificate naming local workstation hostname, IO credentials, FIR/NCRP 1930 IDs, dual SHA-256 hashes, audit head hash, and HMAC seal.
+  - **Forensic Evidence Sheet (`/api/evidence/{id}.pdf`):** Follows the supplied evidence-sheet template, includes source-linked candidate frames and hashes, and leaves unavailable facts explicitly unassigned.
+  - **Clip Manifest CSV (`/api/evidence/{id}/manifest.csv`):** Uses the supplied CSV column layout. Ground-truth person/event and consent fields remain unassigned.
   - **HMAC-SHA256 Manifest JSON (`/api/evidence/{id}/manifest.json`):** Cryptographic payload + HMAC signature verifiable inside **Security**.
-  - **Offline Forensic Case Bundle `.zip` (`/api/evidence/{id}/bundle.zip`):** Single-click archive containing both PDFs, signed `evidence-manifest.json`, `case-dossier.json`, signed `audit-trail.json`, raw & enhanced stills, top bystander-redacted DPDP frame, and `VERIFY-OFFLINE.txt`.
 
 ### 5. Local Real-Time AI Console, Auto DB Evidence & Repeat-Person Alerting ([`backend/streams.py`](backend/streams.py))
 - **Sandboxed 4-Stream Control Room (`Real-time AI`):** Auto-starts on server boot across `CAM-01`–`CAM-04` (`2` local demo feeds + `2` open slots for video files, Android **IP Webcam** URLs like `http://<phone-ip>:8080/video`, `rtsp://...`, or Mac/USB camera indices `0–4`), plus `120`-frame rolling-buffer clip capture. Zero live bank CCTV connection.
@@ -163,7 +160,7 @@ See [LICENSES.md](LICENSES.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.
 ```text
 CYBER-HACK/
 ├── backend/
-│   ├── main.py          # FastAPI lifespan API, RBAC/CSRF middleware, EJ matcher, PDF/BSA63/Bundle ZIP exports
+│   ├── main.py          # FastAPI lifespan API, RBAC/CSRF middleware, EJ matcher, evidence sheet and manifest exports
 │   ├── analysis.py      # MediaPipe and ByteTrack, SCRFD faces, SFace 128-D embeddings, quality/occlusion flags
 │   ├── forensics.py     # ffprobe metadata, FFmpeg DVR normalization, splice cues, CLAHE enhancement, DPDP blur
 │   ├── streams.py       # 4-stream local/IP-Webcam/RTSP monitor, DB evidence & repeat alerts, incident snapshots
@@ -206,13 +203,13 @@ To test Drishti against realistic Rajasthan Police Hackathon 2026 (PS04) test ca
 5. **Analyze in Drishti:**
    - Upload clips from `PS04_demo_data/02_videos/<ATM_ID>/` (or `format_coverage/`) into **Case desk** / **Video library** — raw `.264` elementary streams are automatically normalized with accurate duration/FPS, and `02_videos/proprietary/UDR0019.export.dav` (`DHAV`) triggers vendor conversion instructions.
    - Paste any generated `03_transactions/<ATM_ID>_ej.txt`, `<ATM_ID>_bank_statement.csv`, or standard CSV directly into **ATM Transaction Journal Matcher (`/api/journal/match`)** — Drishti parses `DD/MM/YYYY HH:MM:SS` EJ blocks, `DD-MM-YYYY` bank CSVs, and ISO timestamps natively.
-   - Cross-check extracted suspects via **Face search** (SFace 128-D) and **Sealed PDF / BSA Sec. 63 / Bundle `.zip`** exports against `99_answer_key/answer_key.csv`.
+   - Cross-check extracted frames via **Face search** (SFace 128-D) and the **Forensic Evidence Sheet / manifest** exports against `99_answer_key/answer_key.csv`.
 
 ---
 
 ## Covered-face evidence handoff
 
-Open a completed analysis and use **Face visibility and case handoff**. New analyses report sampled frames with a detected person and no face detection. Use the source player to review a timestamp, save a visibility observation, and optionally link an incident from the same camera channel. The signed manifest records the transaction offset, observation timestamp, and operator account. **Case bundle with original footage** includes the original bytes after a SHA-256 check and any linked snapshots that still match their recorded fingerprints. Earlier analyses can accept observations. Rerun them to collect visibility sampling counts.
+Open a completed analysis and use **Face visibility and case handoff**. New analyses report sampled frames with a detected person and no face detection. Use the source player to review a timestamp, save a visibility observation, and optionally link an incident from the same camera channel. The signed manifest records the transaction offset, observation timestamp, and operator account. Download the Forensic Evidence Sheet PDF or template-shaped clip manifest CSV; original footage stays available from its local source clip. Earlier analyses can accept observations. Rerun them to collect visibility sampling counts.
 
 ## Vision setup and monitoring
 
@@ -261,7 +258,7 @@ python3 scripts/smoke_test.py
 - Video upload/validation, DVR guidance, SHA-256 integrity sweep, and timestamp/EJ CSV journal matching
 - Person/face extraction, SFace 128-D cross-clip search, labelled enhancement, and DPDP bystander redaction
 - 4-stream monitoring, live DB evidence capture, repeat-person alert triggering, live incidents, watchlist promotion, and cross-camera journey
-- Sealed PDF, BSA Section 63 Certificate PDF, HMAC-SHA256 manifest generation/tamper rejection, Offline Case Bundle `.zip`, 1930/FIR Dossier CRUD, Compliance JSON, WAL-normalized AES-256-GCM backup/restore, and wrong-passphrase rejection
+- Forensic Evidence Sheet PDF, CSV/JSON manifests, HMAC-SHA256 manifest generation/tamper rejection, 1930/FIR Dossier CRUD, Compliance JSON, WAL-normalized AES-256-GCM backup/restore, and wrong-passphrase rejection
 
 ---
 

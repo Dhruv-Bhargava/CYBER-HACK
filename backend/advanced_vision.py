@@ -80,7 +80,9 @@ def track_people(tracker, detections, frame):
 
     values = np.array([(*box, 0) for box in detections], dtype=np.float32).reshape(-1, 6)
     results = tracker.update(Boxes(values, frame.shape[:2]), frame)
-    return [(int(row[4]), (*map(int, row[:4]), float(row[5]))) for row in results]
+    # The analysis pipeline reserves 0 for the full-frame/no-track fallback.
+    # ByteTrack starts its internal IDs at 0, so expose IDs as one-based values.
+    return [(int(row[4]) + 1, (*map(int, row[:4]), float(row[5]))) for row in results]
 
 
 def head_down(frame) -> bool:

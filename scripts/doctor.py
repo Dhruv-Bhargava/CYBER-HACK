@@ -21,7 +21,7 @@ def main() -> int:
     print(f"{'OK' if python_ok else 'FAIL'} Python {sys.version.split()[0]} (3.11+ required)")
     if not python_ok:
         failures.append("Python")
-    for module in ("fastapi", "uvicorn", "cv2", "numpy", "reportlab", "cryptography", "onnxruntime", "selenium"):
+    for module in ("fastapi", "uvicorn", "cv2", "numpy", "reportlab", "cryptography", "onnxruntime"):
         try:
             imported = importlib.import_module(module)
             version = getattr(imported, "__version__", "available")

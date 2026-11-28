@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import './face-comparison.css';
-import { api, type AiIllustration, type Analysis, type Candidate, type FaceEnhancement, type GeminiHandoff, type GeminiImportedImage } from './api';
+import { api, type Analysis, type Candidate, type FaceEnhancement, type PersonReviewGroup } from './api';
+import { useLocale } from './i18n';
 
 export default function CrossCameraFaceReview({ analyses, initialCandidateId }: { analyses: Analysis[]; initialCandidateId?: string }) {
   const [ids, setIds] = useState<string[]>(initialCandidateId ? [initialCandidateId] : []);
@@ -96,18 +97,18 @@ function FaceResult({ result, sources }: { result: FaceEnhancement; sources: Ana
   const frames = result.sourceFrames ?? result.sources;
   return (
     <figure className="cross-camera-result">
-      {result.fused && result.bestOriginal ? (
+      {result.bestOriginal ? (
         <div className="face-result-comparison">
           <figure><img src={result.bestOriginal.imageUrl} alt="Highest-scoring original face crop" />
             <figcaption>Best original · {result.bestOriginalScore}/100 · {result.bestOriginal.timeLabel}</figcaption>
           </figure>
           <figure><img src={result.imageUrl} alt="Multi-frame face picture for review" />
-            <figcaption>Combined · {result.quality.score}/100</figcaption>
+            <figcaption>{result.fused ? 'Aligned local blend' : 'Drishti local enhancement'} · review only</figcaption>
           </figure>
         </div>
       ) : <img src={result.imageUrl} alt={result.fused ? 'Multi-frame enhanced crop' : 'Best original face crop'} />}
       <figcaption>
-        <strong>{result.fused ? `Combined from ${frames.length} frames` : 'Best original crop'} · {result.quality.score}/100</strong>
+        <strong>{result.fused ? `Combined from ${frames.length} frames` : 'Best picture · locally enhanced'} · {result.quality.score}/100</strong>
         {result.fallbackReason && <p>{result.fallbackReason}</p>}
         {result.nearbyFusion && <p>Aligned nearby source frames around a selected crop. Review image.</p>}
         <p>Best original {result.bestOriginalScore}/100. Quality estimates how usable the image is for face comparison.</p>
@@ -130,59 +131,44 @@ function FaceResult({ result, sources }: { result: FaceEnhancement; sources: Ana
   );
 }
 
-export function TrackFacePicture({ analysis, frames, onResult }: { analysis: Analysis; frames: Candidate[]; onResult?: (result: FaceEnhancement) => void }) {
+export function TrackFacePicture({ analysis, frames, personGroup, onResult }: { analysis: Analysis; frames: Candidate[]; personGroup?: PersonReviewGroup; onResult?: (result: FaceEnhancement) => void }) {
+  const { t } = useLocale();
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<FaceEnhancement | null>(null);
-  const [aiIds, setAiIds] = useState<string[]>(() => [...frames].sort((a, b) => b.score - a.score).slice(0, 4).map((frame) => frame.id));
-  const [cloudConsent, setCloudConsent] = useState(false);
-  const [aiBusy, setAiBusy] = useState(false);
-  const [aiError, setAiError] = useState('');
-  const [aiResult, setAiResult] = useState<AiIllustration | null>(null);
-  const [geminiIds, setGeminiIds] = useState<string[]>(() => [...frames].sort((a, b) => b.score - a.score).slice(0, 2).map((frame) => frame.id));
-  const [geminiConsent, setGeminiConsent] = useState(false);
-  const [geminiPrepared, setGeminiPrepared] = useState<GeminiHandoff | null>(null);
-  const [geminiResult, setGeminiResult] = useState<GeminiImportedImage | null>(null);
-  const [geminiResultSource, setGeminiResultSource] = useState<'auto' | 'manual'>('manual');
-  const [geminiBusy, setGeminiBusy] = useState(false);
-  const [geminiError, setGeminiError] = useState('');
-  const [geminiMessage, setGeminiMessage] = useState('');
-  const [geminiJobId, setGeminiJobId] = useState('');
-  const geminiFrames = [...frames].sort((a, b) => b.score - a.score).slice(0, 8);
+  const [framePage, setFramePage] = useState(0);
   const track = String(frames[0].trackId).padStart(2, '0');
+  const personLabel = personGroup?.label ?? `Track ${track}`;
+  const chronologicalFrames = [...frames].sort((a, b) => a.time - b.time);
+  const visibleFrames = chronologicalFrames.slice(framePage * 24, (framePage + 1) * 24);
   const scope = frames.every((frame) => frame.reviewStatus === 'selected') ? 'marked' : 'available';
-
-  useEffect(() => {
-    if (!geminiJobId) return;
-    let stopped = false;
-    const poll = async () => {
-      try {
-        const job = await api.getGeminiAutomation(geminiJobId);
-        if (stopped) return;
-        setGeminiMessage(job.message);
-        if (job.stage === 'completed' && job.imageUrl) {
-          setGeminiResult({ imageUrl: job.imageUrl, label: job.label ?? 'AI GENERATED', sourceCandidateIds: geminiIds, sourceVerified: false });
-          setGeminiResultSource('auto');
-          setGeminiJobId(''); setGeminiBusy(false);
-        } else if (job.stage === 'failed') {
-          setGeminiError(job.message); setGeminiJobId(''); setGeminiBusy(false);
-        }
-      } catch (cause) {
-        if (!stopped) { setGeminiError(cause instanceof Error ? cause.message : 'Gemini status nahi mila.'); setGeminiJobId(''); setGeminiBusy(false); }
-      }
+  const reviewRank = (frame: Candidate) => {
+    const flagPenalty: Record<string, number> = {
+      'turned face': 12,
+      'partial face': 18,
+      'possible cap / headgear': 18,
+      'possible helmet': 18,
+      'possible mask': 10,
+      'low face confidence': 4,
+      'soft focus': 3,
     };
-    void poll();
-    const timer = window.setInterval(() => void poll(), 2000);
-    return () => { stopped = true; window.clearInterval(timer); };
-  }, [geminiJobId]);
+    const penalty = frame.flags.reduce((sum, flag) => sum + (flagPenalty[flag] || 0), 0);
+    const pose = frame.metrics.pose || 0;
+    return frame.score + Math.max(0, pose - 50) * 0.12 - penalty;
+  };
+  const bestFrame = [...frames].sort((a, b) => reviewRank(b) - reviewRank(a) || b.time - a.time)[0];
+  const fusionFrames = [...frames].sort((a, b) => reviewRank(b) - reviewRank(a) || a.time - b.time).slice(0, 5);
+  const enhancementLimited = bestFrame.flags.some((flag) =>
+    ['low resolution', 'low face confidence', 'partial face', 'possible mask', 'possible helmet', 'possible cap / headgear'].includes(flag),
+  );
 
   async function generate() {
     setBusy(true);
     setResult(null);
     setError('');
     try {
-      const picture = await api.enhanceFaces(frames.map((frame) => frame.id), true);
+      const picture = await api.enhanceFaces(fusionFrames.map((frame) => frame.id), true);
       setResult(picture);
       onResult?.(picture);
     } catch (cause) {
@@ -192,129 +178,47 @@ export function TrackFacePicture({ analysis, frames, onResult }: { analysis: Ana
     }
   }
 
-  function toggleAiFrame(id: string) {
-    setAiIds((current) => current.includes(id) ? current.filter((item) => item !== id) : current.length < 4 ? [...current, id] : current);
-    setAiResult(null);
-  }
-
-  async function generateAi() {
-    setAiBusy(true);
-    setAiError('');
-    setAiResult(null);
-    try {
-      setAiResult(await api.generateAiIllustration(aiIds));
-    } catch (cause) {
-      setAiError(cause instanceof Error ? cause.message : 'AI image nahi ban saki.');
-    } finally {
-      setAiBusy(false);
-    }
-  }
-
-  async function startGemini() {
-    setGeminiBusy(true);
-    setGeminiError('');
-    setGeminiPrepared(null);
-    setGeminiResult(null);
-    try {
-      const prepared = await api.openGeminiHandoff(geminiIds);
-      setGeminiPrepared(prepared);
-      setGeminiMessage(prepared.opened ? 'Gemini aapke default browser mein khul gaya.' : 'Browser nahi khula. Neeche Gemini link par click karein.');
-    } catch (cause) {
-      setGeminiError(cause instanceof Error ? cause.message : 'Gemini handoff taiyar nahi hua.');
-    } finally { setGeminiBusy(false); }
-  }
-
-  async function automateGemini() {
-    setGeminiBusy(true); setGeminiError(''); setGeminiMessage(''); setGeminiResult(null);
-    try {
-      const job = await api.startGeminiAutomation(geminiIds);
-      setGeminiJobId(job.jobId);
-      setGeminiMessage(`${job.browser} browser khul raha hai. Login zaroori ho to wahan karein.`);
-    } catch (cause) {
-      setGeminiError(cause instanceof Error ? cause.message : 'Browser automation shuru nahi hui.');
-      setGeminiBusy(false);
-    }
-  }
-
-  async function importGemini(file?: File) {
-    if (!file || !geminiPrepared) return;
-    setGeminiError('');
-    try {
-      setGeminiResult(await api.importGeminiImage(geminiPrepared.sourceCandidateIds, file));
-      setGeminiResultSource('manual');
-    } catch (cause) {
-      setGeminiError(cause instanceof Error ? cause.message : 'Image import nahi hui.');
-    }
-  }
-
-  function changeGeminiFrames(next: string[]) {
-    setGeminiIds(next);
-    setGeminiConsent(false);
-    setGeminiPrepared(null);
-    setGeminiResult(null);
-    setGeminiMessage('');
-    setGeminiJobId('');
-  }
-
   return (
-    <section className="track-face-picture" aria-label="Best picture for this track">
-      <h3>Best picture for Track {track}</h3>
-      <p>{frames.length} {scope} {frames.length === 1 ? 'frame' : 'frames'} for review</p>
-      <label className="cross-camera-confirm">
-        <input type="checkbox" checked={confirmed} disabled={busy}
-          onChange={(event) => setConfirmed(event.target.checked)} /> I confirm these frames show the same person.
-      </label>
-      <button type="button" className="button button-outline button-compact cross-camera-action" disabled={!confirmed || busy}
-        onClick={() => void generate()}>{busy ? 'Checking frame quality…' : 'Generate best picture'}</button>
-      {busy && <span className="sr-only" role="status">Checking frame quality</span>}
-      {error && <p role="alert">{error}</p>}
-      {result && <FaceResult result={result} sources={[analysis]} />}
-      <div className="ai-illustration">
-        <h4>AI tasveer (optional)</h4>
-        <p>2–4 frames chunein. Inhe Cloudflare par bhejkar front aur side view ki AI illustration banegi. Side views AI ka andaaza hain; asli chehra ya pehchaan ka saboot nahi.</p>
-        <div className="ai-frame-picker">{[...frames].sort((a, b) => b.score - a.score).slice(0, 8).map((frame) =>
-          <label key={frame.id}><input type="checkbox" checked={aiIds.includes(frame.id)} disabled={aiBusy || (!aiIds.includes(frame.id) && aiIds.length >= 4)} onChange={() => toggleAiFrame(frame.id)} />
-            <img src={frame.imageUrl} alt={`Original CCTV face at ${frame.timeLabel}`} loading="lazy" /><span>{frame.timeLabel}</span></label>)}</div>
-        <label className="cross-camera-confirm"><input type="checkbox" checked={cloudConsent} disabled={aiBusy} onChange={(event) => setCloudConsent(event.target.checked)} />
-          Main samajhta/samajhti hoon ki chune hue CCTV face frames Cloudflare ko bheje jayenge. AI tasveer evidence ya identity proof nahi hai.</label>
-        <button type="button" className="button button-outline button-compact cross-camera-action" disabled={!confirmed || !cloudConsent || aiIds.length < 2 || aiBusy}
-          onClick={() => void generateAi()}>{aiBusy ? 'AI tasveer ban rahi hai…' : 'AI illustration banayein'}</button>
-        {aiError && <p role="alert">{aiError}</p>}
-        {aiResult && <figure className="ai-generated-result"><img src={aiResult.imageUrl} alt="AI generated speculative face illustration, not CCTV evidence" />
-          <figcaption><strong>AI GENERATED · CCTV evidence nahi</strong><p>Front aur side views AI ke anumaan hain. Original video frames hi jaanch ka source hain.</p>
-            <a href={aiResult.imageUrl} download="drishti-ai-illustration-not-evidence.png">Label wali AI tasveer download karein</a></figcaption></figure>}
-        <details className="gemini-browser-option"><summary>Gemini se tasveer banayein</summary>
-          <p>2–8 frames chunein. Default browser ki alag window khulegi. Pehli baar login aap karenge; uske baad frames aur prompt automatically bhejne ki koshish hogi.</p>
-          <div className="gemini-frame-selects">{geminiIds.map((id, index) => <div className="gemini-frame-choice" key={index}>
-            <img src={frames.find((frame) => frame.id === id)?.imageUrl} alt={`Selected CCTV frame ${index + 1}`} />
-            <label>Frame {index + 1}<select value={id} disabled={geminiBusy} onChange={(event) => {
-              const next = [...geminiIds]; next[index] = event.target.value; changeGeminiFrames(next);
-            }}>{geminiFrames.map((frame) => <option key={frame.id} value={frame.id} disabled={geminiIds.includes(frame.id) && frame.id !== id}>
-              {frame.timeLabel} · Quality {Math.round(frame.score)}/100</option>)}</select></label>
-            {geminiIds.length > 2 && <button type="button" disabled={geminiBusy} onClick={() => changeGeminiFrames(geminiIds.filter((_, position) => position !== index))}>Hataayein</button>}
-          </div>)}</div>
-          <button type="button" className="button button-outline button-compact" disabled={geminiBusy || geminiIds.length >= geminiFrames.length || geminiIds.length >= 8}
-            onClick={() => { const next = geminiFrames.find((frame) => !geminiIds.includes(frame.id)); if (next) changeGeminiFrames([...geminiIds, next.id]); }}>+ Add frame</button>
-          <label className="cross-camera-confirm"><input type="checkbox" checked={geminiConsent} disabled={geminiBusy} onChange={(event) => setGeminiConsent(event.target.checked)} />
-            Main in selected face frames ko Gemini (Google) par upload karne ke liye sehmat hoon. Chat aur images Google account mein save ho sakte hain. AI image evidence ya identity proof nahi hai.</label>
-          <button type="button" className="button button-outline button-compact cross-camera-action"
-            disabled={!confirmed || !geminiConsent || geminiIds.length < 2 || new Set(geminiIds).size !== geminiIds.length || geminiBusy}
-            onClick={() => void automateGemini()}>{geminiBusy ? 'Gemini par kaam ho raha hai…' : 'Frames auto upload karke banayein'}</button>
-          {geminiMessage && <p role="status">{geminiMessage}</p>}
-          <button type="button" className="button button-outline button-compact" disabled={!confirmed || !geminiConsent || geminiBusy}
-            onClick={() => void startGemini()}>Manual handoff kholein</button>
-          {geminiPrepared && <div className="gemini-handoff-steps"><p>1. <a href={api.geminiFramesZipUrl(geminiPrepared.sourceCandidateIds)} download>Selected frames aur prompt ka ZIP download karein</a>, phir ZIP se JPG files nikalein.</p>
-            <p>2. <a href="https://gemini.google.com/images" target="_blank" rel="noreferrer">Gemini</a> mein JPG frames upload karein aur neeche wala prompt paste karein.</p>
-            <textarea readOnly value={geminiPrepared.prompt} aria-label="Gemini image prompt" rows={5} /><button type="button" onClick={() => void navigator.clipboard.writeText(geminiPrepared.prompt).then(() => setGeminiMessage('Prompt copy ho gaya.')).catch(() => setGeminiError('Prompt ko manually select karke copy karein.'))}>Prompt copy karein</button>
-            <p>3. Gemini se bani image download karke yahan import karein.</p>
-            <label className="gemini-manual-import">Gemini image chunein<input type="file" accept="image/png,image/jpeg,image/webp" onChange={(event) => void importGemini(event.target.files?.[0])} /></label>
-          </div>}
-          {geminiError && <p role="alert">{geminiError}</p>}
-          {geminiResult && <figure className="ai-generated-result"><img src={geminiResult.imageUrl} alt="Operator-imported AI illustration, not CCTV evidence" />
-            <figcaption><strong>AI GENERATED · CCTV evidence nahi</strong><p>{geminiResultSource === 'auto' ? 'Tasveer Gemini page se li gai. Side views AI ke anumaan hain.' : 'Drishti imported image ka Gemini source verify nahi kar sakta. Side views AI ke anumaan hain.'}</p>
-              <a href={geminiResult.imageUrl} download="drishti-ai-import-not-evidence.png">Label wali AI tasveer download karein</a></figcaption></figure>}
-        </details>
+    <section className="track-face-picture" aria-label="Drishti Image Enhancer">
+      <h3>{t('Drishti Image Enhancer')} · {personLabel}</h3>
+      <p>{t('Local processing only. Original CCTV frames stay unchanged; the enhanced review image is clearly labelled.')}</p>
+      <div className="face-result-comparison">
+        <figure><img src={bestFrame.imageUrl} alt="Best ranked original CCTV face crop" /><figcaption>Best original · {bestFrame.timeLabel} · {Math.round(bestFrame.score)}/100</figcaption></figure>
+        {enhancementLimited ? <div className="enhancement-withheld" role="note">
+          <strong>{t('Enhanced view withheld')}</strong>
+          <span>{bestFrame.flags.join(' · ')}. Enlarging this frame may create misleading detail, including eyewear. Review the original video instead.</span>
+        </div> : <figure><img src={bestFrame.enhancedUrl} alt="Drishti locally enhanced face crop" /><figcaption>Drishti enhanced · local FSRCNN x2 + contrast and sharpening · review only</figcaption></figure>}
       </div>
+      {!enhancementLimited && <a className="button button-outline button-compact" href={bestFrame.enhancedUrl} download={`drishti-track-${track}-enhanced.jpg`}>{t('Download enhanced review image')}</a>}
+      <p>Glasses, masks, and clothing are not reliably classified here. Enhancement can also alter fine detail; verify observations against the unedited original video.</p>
+      <details className="source-frame-disclosure">
+        <summary><strong>{t('All extracted source frames')} · {frames.length}</strong><span>{t('Show frames, notes and review options')}</span></summary>
+        <div className="source-frame-disclosure-content">
+          <div className="person-frame-heading"><span>{personGroup?.groupingMethod ?? 'Grouped by person track'} · same-person grouping is a review aid and requires investigator confirmation.</span>
+            {personGroup && <a className="button button-outline button-compact" href={`/api/analyses/${analysis.id}/persons/${personGroup.id}/frames.zip`} download={`${personGroup.id}-all-frames.zip`}>{t('Download frames + original context')}</a>}
+          </div>
+          <div className="person-source-frame-grid">{visibleFrames.map((frame) => <a key={frame.id} href={frame.frameUrl} target="_blank" rel="noreferrer" title={`Open original video frame at ${frame.timeLabel}`}>
+            <img src={frame.frameUrl} alt={`Original source frame at ${frame.timeLabel}, track ${frame.trackId}`} loading="lazy" />
+            <span>{frame.timeLabel} · Track {String(frame.trackId).padStart(2, '0')}</span>
+          </a>)}</div>
+          {chronologicalFrames.length > 24 && <div className="candidate-pagination"><span>Showing {framePage * 24 + 1}–{Math.min((framePage + 1) * 24, chronologicalFrames.length)} of {chronologicalFrames.length}</span>
+            <button type="button" className="button button-outline button-compact" disabled={framePage === 0} onClick={() => setFramePage((page) => Math.max(0, page - 1))}>Previous</button>
+            <button type="button" className="button button-outline button-compact" disabled={(framePage + 1) * 24 >= chronologicalFrames.length} onClick={() => setFramePage((page) => page + 1)}>Next</button>
+          </div>}
+          <p>{frames.length} {scope} {frames.length === 1 ? 'frame' : 'frames'} available for review. The combined review image uses up to five highest-ranked frames; every original remains available above.</p>
+          {frames.length >= 4 ? <>
+            <label className="cross-camera-confirm">
+              <input type="checkbox" checked={confirmed} disabled={busy}
+                onChange={(event) => setConfirmed(event.target.checked)} /> I confirm these frames show the same person.
+            </label>
+            <button type="button" className="button button-outline button-compact cross-camera-action" disabled={!confirmed || busy}
+              onClick={() => void generate()}>{busy ? 'Combining frames locally…' : 'Create combined review image'}</button>
+          </> : <p>Combined image ke liye 4 compatible frames chahiye; upar ek frame ka local enhanced version available hai.</p>}
+          {busy && <span className="sr-only" role="status">Checking frame quality</span>}
+          {error && <p role="alert">{error}</p>}
+          {result && <FaceResult result={result} sources={[analysis]} />}
+        </div>
+      </details>
     </section>
   );
 }
