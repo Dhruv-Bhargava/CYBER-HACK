@@ -38,6 +38,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
 from backend import analysis, auth, blockchain, forensics, store, streams
+from backend import cloudflare_image
 from backend.face_enhancement import enhance, enhance_nearby, quality
 from backend.security import encrypt_snapshot, sign_manifest, verify_manifest
 from security_portal import router as security_portal_router
@@ -1037,6 +1038,56 @@ class FaceFusionRequest(BaseModel):
     candidate_ids: list[str] = Field(min_length=1, max_length=40)
     same_person_confirmed: bool
     single_track: bool = False
+
+
+class AiIllustrationRequest(BaseModel):
+    candidate_ids: list[str] = Field(min_length=2, max_length=4)
+    same_person_confirmed: bool
+    cloud_transfer_confirmed: bool
+
+
+@app.post("/api/face-illustration")
+def create_face_illustration(payload: AiIllustrationRequest, request: Request) -> JSONResponse:
+    ids = payload.candidate_ids
+    if not payload.same_person_confirmed or not payload.cloud_transfer_confirmed:
+        raise HTTPException(400, "Confirm the same person and Cloudflare transfer before generating.")
+    if len(set(ids)) != len(ids):
+        raise HTTPException(400, "Choose distinct face frames.")
+    placeholders = ",".join("?" for _ in ids)
+    with store.connect() as db:
+        rows = db.execute(
+            f"""SELECT c.* FROM candidates c JOIN analyses a ON a.id=c.analysis_id
+                WHERE a.status='completed' AND c.id IN ({placeholders})""", ids,
+        ).fetchall()
+    if len(rows) != len(ids):
+        raise HTTPException(404, "One or more face frames are unavailable.")
+    if (len({(row["analysis_id"], row["track_id"]) for row in rows}) != 1
+            or any(row["track_id"] <= 0 or row["review_status"] == "rejected" for row in rows)
+            or len({row["frame_seconds"] for row in rows}) != len(rows)):
+        raise HTTPException(400, "Choose distinct frames from one reviewed person track.")
+    rows = sorted(rows, key=lambda row: row["score"], reverse=True)
+    crops = [cv2.imread(row["image_path"]) for row in rows]
+    if any(crop is None for crop in crops):
+        raise HTTPException(409, "A source face frame could not be opened.")
+    try:
+        image_bytes = cloudflare_image.generate(crops)
+    except ValueError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc)) from exc
+    with store.connect() as db:
+        store.append_audit(db, "faces.ai_illustration_generated", uuid.uuid4().hex, json.dumps({
+            "candidateIds": ids, "model": cloudflare_image.MODEL,
+            "outputSha256": hashlib.sha256(image_bytes).hexdigest(),
+            "note": "AI generated illustration, not CCTV evidence; selected face crops sent to Cloudflare",
+            "actorId": request.state.session["user"]["id"],
+        }), now())
+    return JSONResponse({
+        "imageUrl": "data:image/png;base64," + base64.b64encode(image_bytes).decode("ascii"),
+        "label": cloudflare_image.NOTICE,
+        "sourceCandidateIds": ids,
+        "model": cloudflare_image.MODEL,
+    }, headers={"Cache-Control": "private, no-store"})
 
 
 @app.post("/api/face-enhancement")
