@@ -4,6 +4,8 @@ The advanced dashboard opens at `/`. The simple Hinglish case path is at `/guide
 
 Optional AI illustration: add `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` to an ignored local `.env`, then start with `start-tool.ps1`. In person review, an officer can select 2–4 frames from one track, confirm they show the same person, and explicitly consent to sending those face crops to Cloudflare Workers AI FLUX.2 [dev]. The output is visibly marked **AI GENERATED - NOT CCTV EVIDENCE**. Generated side profiles are guesses; original frames remain separate, and this illustration is not used for matching or evidence-sheet export. Without cloud configuration, local review still works.
 
+Gemini browser option: run `start-tool.ps1 -Setup` once to install Playwright, then choose exactly two frames in person review, confirm they show the same track, and separately consent to sending them to Gemini. A visible local Chrome/Edge window opens at `gemini.google.com/images`; sign in yourself if needed. Drishti uploads the two selected crops and prompt, then tries to bring the generated image back to the review page. If Gemini changes its page controls, download the generated image in that browser and import it in the same review panel. Both paths visibly stamp **AI GENERATED - NOT CCTV EVIDENCE**. The dedicated browser profile lives under ignored `backend/data/gemini-browser-profile/`, so a signed-in session can remain on this machine. The result is not used for matching or evidence-sheet export. Set `DRISHTI_GEMINI_BROWSER_PATH` in `.env` if Chrome/Edge is elsewhere.
+
 **Windows quick start** from PowerShell in this repository:
 
 ```powershell
