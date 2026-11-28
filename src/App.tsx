@@ -1605,7 +1605,7 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
                           {row.analysisId ? (
                             <button className="text-button" onClick={() => onReview(row.analysisId!)}>Open review <ArrowRight size={13} /></button>
                           ) : (
-                            <span className={row.inClip ? 'journal-badge-in' : 'journal-badge-out'}>{row.inClip ? 'IN CLIP' : 'OUTSIDE'}</span>
+                            <span className={row.inClip ? 'journal-badge-in' : 'journal-badge-out'} title={row.error}>{row.error ? 'INVALID' : row.inClip ? 'IN CLIP' : 'OUTSIDE'}</span>
                           )}
                         </td>
                       </tr>

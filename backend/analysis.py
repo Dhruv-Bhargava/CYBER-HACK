@@ -44,6 +44,13 @@ def _time_seconds(value: str) -> int:
     return hours * 3600 + minutes * 60 + seconds
 
 
+TIMEZONE_BASIS_ERROR = "Use the same timezone basis for the transaction and CCTV clip start timestamps."
+
+
+def same_timezone_basis(first: datetime, second: datetime) -> bool:
+    return (first.utcoffset() is None) == (second.utcoffset() is None)
+
+
 def transaction_offset(analysis: dict) -> int:
     if analysis["time_mode"] == "clip":
         return _time_seconds(analysis["transaction_time"])
@@ -51,12 +58,21 @@ def transaction_offset(analysis: dict) -> int:
         raise ValueError("Enter the CCTV clip start timestamp to link an absolute bank transaction time.")
     transaction = datetime.fromisoformat(analysis["transaction_time"].replace("Z", "+00:00"))
     clip_start = datetime.fromisoformat(analysis["clip_start_time"].replace("Z", "+00:00"))
-    if (transaction.tzinfo is None) != (clip_start.tzinfo is None):
-        raise ValueError("Use the same timezone basis for the transaction and CCTV clip start timestamps.")
+    if not same_timezone_basis(transaction, clip_start):
+        raise ValueError(TIMEZONE_BASIS_ERROR)
     offset = int((transaction - clip_start).total_seconds())
     if offset < 0:
         raise ValueError("Transaction time is before the clip start. Check both timestamps.")
     return offset
+
+
+def saved_transaction_anchor(record: dict) -> tuple[int | None, str]:
+    try:
+        return transaction_offset(record), "Clip and incident timestamps must use the same clock and time zone."
+    except (ValueError, TypeError):
+        if record["status"] == "completed":
+            return None, "Saved scan window has no verified transaction anchor."
+        return None, "Transaction anchor unavailable."
 
 
 def model_status() -> dict[str, str]:

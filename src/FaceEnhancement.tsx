@@ -186,35 +186,35 @@ export function TrackFacePicture({ analysis, frames, personGroup, onResult }: { 
         <figure><img src={bestFrame.imageUrl} alt="Best ranked original CCTV face crop" /><figcaption>Best original · {bestFrame.timeLabel} · {Math.round(bestFrame.score)}/100</figcaption></figure>
         {enhancementLimited ? <div className="enhancement-withheld" role="note">
           <strong>{t('Enhanced view withheld')}</strong>
-          <span>{bestFrame.flags.join(' · ')}. Enlarging this frame may create misleading detail, including eyewear. Review the original video instead.</span>
-        </div> : <figure><img src={bestFrame.enhancedUrl} alt="Drishti locally enhanced face crop" /><figcaption>Drishti enhanced · local FSRCNN x2 + contrast and sharpening · review only</figcaption></figure>}
+          <span>{bestFrame.flags.join(' · ')}. {t('Enlarging this frame may create misleading detail, including eyewear. Review the original video instead.')}</span>
+        </div> : <figure><img src={bestFrame.enhancedUrl} alt="Drishti locally enhanced face crop" /><figcaption>{t('Locally enhanced crop | review only')}</figcaption></figure>}
       </div>
       {!enhancementLimited && <a className="button button-outline button-compact" href={bestFrame.enhancedUrl} download={`drishti-track-${track}-enhanced.jpg`}>{t('Download enhanced review image')}</a>}
-      <p>Glasses, masks, and clothing are not reliably classified here. Enhancement can also alter fine detail; verify observations against the unedited original video.</p>
+      <p>{t('Glasses, masks, and clothing are not reliably classified here. Enhancement can also alter fine detail; verify observations against the unedited original video.')}</p>
       <details className="source-frame-disclosure">
         <summary><strong>{t('All extracted source frames')} · {frames.length}</strong><span>{t('Show frames, notes and review options')}</span></summary>
         <div className="source-frame-disclosure-content">
-          <div className="person-frame-heading"><span>{personGroup?.groupingMethod ?? 'Grouped by person track'} · same-person grouping is a review aid and requires investigator confirmation.</span>
-            {personGroup && <a className="button button-outline button-compact" href={`/api/analyses/${analysis.id}/persons/${personGroup.id}/frames.zip`} download={`${personGroup.id}-all-frames.zip`}>{t('Download frames + original context')}</a>}
+          <div className="person-frame-heading"><span>{personGroup?.groupingMethod ?? 'Grouped by person track'} · {t('Same-person grouping is a review aid and requires investigator confirmation.')}</span>
+            {personGroup && <a className="button button-outline button-compact" href={`/api/analyses/${analysis.id}/persons/${personGroup.id}/frames.zip`} download={`${personGroup.id}-all-frames.zip`}>{t('Download frames + review context')}</a>}
           </div>
           <div className="person-source-frame-grid">{visibleFrames.map((frame) => <a key={frame.id} href={frame.frameUrl} target="_blank" rel="noreferrer" title={`Open original video frame at ${frame.timeLabel}`}>
             <img src={frame.frameUrl} alt={`Original source frame at ${frame.timeLabel}, track ${frame.trackId}`} loading="lazy" />
             <span>{frame.timeLabel} · Track {String(frame.trackId).padStart(2, '0')}</span>
           </a>)}</div>
           {chronologicalFrames.length > 24 && <div className="candidate-pagination"><span>Showing {framePage * 24 + 1}–{Math.min((framePage + 1) * 24, chronologicalFrames.length)} of {chronologicalFrames.length}</span>
-            <button type="button" className="button button-outline button-compact" disabled={framePage === 0} onClick={() => setFramePage((page) => Math.max(0, page - 1))}>Previous</button>
-            <button type="button" className="button button-outline button-compact" disabled={(framePage + 1) * 24 >= chronologicalFrames.length} onClick={() => setFramePage((page) => page + 1)}>Next</button>
+            <button type="button" className="button button-outline button-compact" disabled={framePage === 0} onClick={() => setFramePage((page) => Math.max(0, page - 1))}>{t('Previous')}</button>
+            <button type="button" className="button button-outline button-compact" disabled={(framePage + 1) * 24 >= chronologicalFrames.length} onClick={() => setFramePage((page) => page + 1)}>{t('Next')}</button>
           </div>}
-          <p>{frames.length} {scope} {frames.length === 1 ? 'frame' : 'frames'} available for review. The combined review image uses up to five highest-ranked frames; every original remains available above.</p>
+          <p>{frames.length} {scope} {frames.length === 1 ? 'frame' : 'frames'} available for review. {t('The combined review image uses up to five highest-ranked frames. Every original remains available above.')}</p>
           {frames.length >= 4 ? <>
             <label className="cross-camera-confirm">
               <input type="checkbox" checked={confirmed} disabled={busy}
-                onChange={(event) => setConfirmed(event.target.checked)} /> I confirm these frames show the same person.
+                onChange={(event) => setConfirmed(event.target.checked)} /> {t('I confirm these frames show the same person.')}
             </label>
             <button type="button" className="button button-outline button-compact cross-camera-action" disabled={!confirmed || busy}
               onClick={() => void generate()}>{busy ? 'Combining frames locally…' : 'Create combined review image'}</button>
-          </> : <p>Combined image ke liye 4 compatible frames chahiye; upar ek frame ka local enhanced version available hai.</p>}
-          {busy && <span className="sr-only" role="status">Checking frame quality</span>}
+          </> : <p>{t('Four compatible frames are required to combine images. The single-frame enhancement is available above.')}</p>}
+          {busy && <span className="sr-only" role="status">{t('Checking frame quality')}</span>}
           {error && <p role="alert">{error}</p>}
           {result && <FaceResult result={result} sources={[analysis]} />}
         </div>

@@ -21,7 +21,7 @@ def group_candidates(rows: list[dict]) -> list[dict]:
     embeddings remain separate unless their local person tracker is continuous.
     """
     groups: list[dict] = []
-    track_groups: dict[tuple[str, int], int] = {}
+    track_groups: dict[tuple[str, str, int], int] = {}
     for row in sorted(rows, key=lambda item: (float(item["frame_seconds"]), int(item["track_id"]), item["id"])):
         descriptor = np.asarray(store.json_load(row.get("descriptor_json"), []), dtype=np.float32)
         flags = set(store.json_load(row.get("flags_json"), []))
@@ -34,13 +34,21 @@ def group_candidates(rows: list[dict]) -> list[dict]:
         elif descriptor is not None:
             descriptor = None
 
-        track_key = (row["clip_id"], int(row["track_id"]))
+        frame_seconds = float(row["frame_seconds"])
+        track_key = (row["clip_id"], row["analysis_id"], int(row["track_id"]))
+
+        def conflicts(group):
+            occupants = group["tracksByTime"].get(frame_seconds, set())
+            return row["track_id"] > 0 and bool(occupants - {track_key})
+
         group_index = track_groups.get(track_key) if row["track_id"] > 0 else None
+        if group_index is not None and conflicts(groups[group_index]):
+            group_index = None
         match_similarity = None
         if group_index is None and descriptor is not None:
             best_similarity = SIMILARITY_THRESHOLD
             for index, group in enumerate(groups):
-                if group["clipId"] != row["clip_id"] or group["embeddingCount"] == 0:
+                if group["clipId"] != row["clip_id"] or group["embeddingCount"] == 0 or conflicts(group):
                     continue
                 similarities = [float(descriptor @ member) for member in group["embeddings"]]
                 similarity = min(similarities) if similarities else -1.0
@@ -51,7 +59,7 @@ def group_candidates(rows: list[dict]) -> list[dict]:
         if group_index is None:
             group_index = len(groups)
             groups.append({
-                "clipId": row["clip_id"], "candidateIds": [], "trackIds": set(),
+                "clipId": row["clip_id"], "candidateIds": [], "trackIds": set(), "tracksByTime": {},
                 "start": float(row["frame_seconds"]), "end": float(row["frame_seconds"]),
                 "bestCandidateId": row["id"], "bestScore": float(row["score"]),
                 "embeddingSum": np.zeros(128, dtype=np.float32), "embeddingCount": 0,
@@ -60,6 +68,7 @@ def group_candidates(rows: list[dict]) -> list[dict]:
         group = groups[group_index]
         group["candidateIds"].append(row["id"])
         if row["track_id"] > 0:
+            group["tracksByTime"].setdefault(frame_seconds, set()).add(track_key)
             group["trackIds"].add(int(row["track_id"]))
             track_groups[track_key] = group_index
         group["end"] = float(row["frame_seconds"])

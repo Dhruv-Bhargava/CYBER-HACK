@@ -11,12 +11,18 @@ def quality(crop, detector, face_geometry=None, *, allow_geometry_fallback=False
     height, width = crop.shape[:2]
     pad = max(8, min(height, width) // 4)
     padded = cv2.copyMakeBorder(crop, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
+    points = np.asarray(face_geometry[0], dtype=np.float32) if face_geometry else None
+    usable_points = points is not None and points.shape == (5, 2) and np.isfinite(points).all() and (
+        (points >= 0).all() and (points < [width, height]).all()
+    )
+    tolerance = max(2.0, min(width, height) * .08)
     face = next((row for row in detector(padded) if analysis.usable_face_row(row)
                  and row[0] <= pad + width / 2 <= row[0] + row[2]
-                 and row[1] <= pad + height / 2 <= row[1] + row[3]), None)
-    if face is None and face_geometry and allow_geometry_fallback:
-        landmarks, confidence = face_geometry
-        points = np.asarray(landmarks, dtype=np.float32)
+                 and row[1] <= pad + height / 2 <= row[1] + row[3]
+                 and (points is None or (usable_points and
+                      (np.linalg.norm(np.asarray(row[4:14]).reshape(5, 2) - pad - points, axis=1) <= tolerance).all()))), None)
+    if face is None and usable_points and allow_geometry_fallback:
+        _, confidence = face_geometry
         # Stored landmarks are relative to the detected face inside a context crop;
         # do not synthesize a box that includes hair/chin padding.
         face_w = max(16.0, float(points[:, 0].max() - points[:, 0].min()) * 2.2)

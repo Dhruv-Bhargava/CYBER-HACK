@@ -46,7 +46,7 @@ Alongside the primary PS04 clip-forensic workflow, Drishti includes a sandboxed 
 ### 4. Inspection, Enhancement, Privacy Redaction & Court Exports (`Evidence review`)
 - **Physical characteristics:** Every completed review includes the analyzed window's sample count, highest-ranked face crop, and quality flags. Inspect the full source frame at its timestamp. The panel explains the evidence required for height, weight, age, and gender assessments. It does not generate demographic predictions.
 - **Forensic Light Studio:** Interactive **Brightness** (`60–200%`) and **Contrast** (`60–220%`) inspection sliders.
-- **Labelled Enhancement (`/api/candidates/{id}/enhanced`):** Toggle **Original Raw** vs. deterministic **Enhanced (2× Lanczos4 + CLAHE + bilateral + unsharp)** — non-generative and clearly watermarked as a review aid.
+- **Labelled Enhancement (`/api/candidates/{id}/enhanced`):** Uses FSRCNN x2 when OpenCV `dnn_superres` loads the local model, or cubic upscaling otherwise. Scaling is at least 2x, with the longer side at least 224 px. Bilateral filtering, CLAHE, and unsharp masking follow either upscale. Output carries a review-aid label by default, and source frames remain unchanged.
 - **DPDP Bystander Privacy Redaction (`/api/candidates/{id}/frame-redacted`):** Generates a downloadable **Privacy Frame** that Gaussian-blurs bystanders outside the target suspect while preserving the selected candidate and SHA-256 provenance.
 - **Court & Compliance Exports:**
   - **Forensic Evidence Sheet (`/api/evidence/{id}.pdf`):** Follows the supplied evidence-sheet template, includes source-linked candidate frames and hashes, and leaves unavailable facts explicitly unassigned.

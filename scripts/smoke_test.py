@@ -195,6 +195,9 @@ def run() -> None:
             assert geometry_payload["sourceEvidence"]["sha256"] == clip["sha256"]
             assert geometry_payload["frames"]
             legacy_frame = next(item for item in geometry_payload["frames"] if item["candidateId"] == candidate_ids[0])
+            assert {region["region"] for region in legacy_frame["regions"]} == {
+                "forehead", "eyes", "nose", "cheeks", "mouth", "chin", "jawline",
+            }
             assert all(region["status"] == "unavailable" for region in legacy_frame["regions"])
 
             reviewed = client.patch(f"/api/candidates/{candidate_ids[0]}/review", headers={"X-CSRF-Token": csrf},
@@ -259,7 +262,7 @@ def run() -> None:
             with zipfile.ZipFile(io.BytesIO(person_export.content)) as archive:
                 exported_files = set(archive.namelist())
                 assert "frame-manifest.json" in exported_files
-                assert any(name.startswith("source-frames/") for name in exported_files)
+                assert any(name.startswith("review-frames/") for name in exported_files)
                 assert any(name.startswith("face-crops/") for name in exported_files)
             redacted_res = client.get(f"/api/candidates/{candidate_ids[0]}/frame-redacted")
             assert redacted_res.status_code == 200 and redacted_res.content[:2] == b"\xff\xd8"

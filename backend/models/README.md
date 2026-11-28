@@ -9,5 +9,7 @@ Drishti uses this model locally through OpenCV contrib's `dnn_superres` module.
 It is a generic super-resolution model, not a face recognition model. Its output
 can estimate texture and must be treated as an enhanced review aid, never as
 original CCTV evidence or proof of identity. Drishti preserves the source crop
-and labels generated output. Set `DRISHTI_LOCAL_SR=0` to disable learned
+and labels generated output by default. A single-source response requested with
+`label=0` can omit the visible label, including when learned upscaling is enabled.
+Multi-frame output always carries a visible label. Set `DRISHTI_LOCAL_SR=0` to disable learned
 upscaling; the local contrast/sharpening fallback remains available.

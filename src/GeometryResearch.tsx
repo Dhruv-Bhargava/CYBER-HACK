@@ -6,7 +6,10 @@ type Props = { analyses: Analysis[]; analysisId: string; onSelect: (id: string) 
 type Landmark = [number, number];
 type GeometryPayload = {
   sourceEvidence: { filename: string; sha256: string };
-  frames: { candidateId: string; regions: { region: string; status: string; basis: string }[] }[];
+  timeAlignment: { clipOffsetSeconds: number | null; clockBasis: string };
+  frames: { candidateId: string; landmarkImageSize: { width: number; height: number };
+    landmarks: { name: string; status: string; point: Landmark | null }[];
+    regions: { region: string; status: string; basis: string }[] }[];
 };
 
 const regions = [
@@ -87,43 +90,49 @@ function SyntheticMesh({ wireframe, zoom, points }: { wireframe: boolean; zoom: 
   </div>;
 }
 
-function absoluteEventOffset(record: Analysis): number | null {
-  if (record.timeMode === 'clip') return record.transactionOffsetSeconds ?? null;
-  if (record.transactionOffsetSeconds != null) return record.transactionOffsetSeconds;
-  if (!record.clipStartTime || !record.transactionTime) return null;
-  const start = new Date(record.clipStartTime).getTime();
-  const event = new Date(record.transactionTime).getTime();
-  return Number.isFinite(start) && Number.isFinite(event) ? Math.max(0, Math.round((event - start) / 1000)) : null;
-}
-
 export default function GeometryResearch({ analyses, analysisId, onSelect }: Props) {
   const [record, setRecord] = useState<Analysis | null>(null);
   const [geometry, setGeometry] = useState<GeometryPayload | null>(null);
+  const [error, setError] = useState('');
+  const [retry, setRetry] = useState(0);
   const [selectedId, setSelectedId] = useState('');
   const [wireframe, setWireframe] = useState(true);
   const [zoom, setZoom] = useState(1);
   const video = useRef<HTMLVideoElement>(null);
   const activeId = analysisId || analyses.find((a) => a.status === 'completed')?.id || '';
 
+  const activeStatus = analyses.find((item) => item.id === activeId)?.status;
+  const processing = activeStatus === 'queued' || activeStatus === 'running';
+
   useEffect(() => {
-    if (!activeId) { setRecord(null); return; }
+    setRecord(null);
+    setGeometry(null);
+    setError('');
+    if (!activeId || processing) return;
     let alive = true;
     void Promise.all([
       fetch(`/api/analyses/${activeId}`, { credentials: 'same-origin' }).then(async (response) => { if (!response.ok) throw new Error('Could not load the selected investigation.'); return response.json() as Promise<Analysis>; }),
       fetch(`/api/analyses/${activeId}/geometry`, { credentials: 'same-origin' }).then(async (response) => { if (!response.ok) throw new Error('Could not load source-linked geometry observations.'); return response.json() as Promise<GeometryPayload>; }),
-    ]).then(([data, observations]) => { if (alive) { setRecord(data); setGeometry(observations); setSelectedId((current) => data.candidates.some((c) => c.id === current) ? current : data.candidates[0]?.id || ''); } }).catch(() => { if (alive) { setRecord(null); setGeometry(null); } });
+    ]).then(([data, observations]) => { if (alive) { setRecord(data); setGeometry(observations); setSelectedId((current) => data.candidates.some((c) => c.id === current) ? current : data.candidates[0]?.id || ''); } }).catch((failure: unknown) => { if (alive) setError(failure instanceof Error ? failure.message : 'Could not load geometry observations.'); });
     return () => { alive = false; };
-  }, [activeId]);
+  }, [activeId, activeStatus, processing, retry]);
 
   const frames = useMemo(() => [...(record?.candidates || [])].sort((a, b) => a.time - b.time), [record]);
   const selected = frames.find((frame) => frame.id === selectedId) || frames[0];
-  const eventOffset = record ? absoluteEventOffset(record) : null;
-  const selectedLandmarks = (selected?.metrics.landmarks || []) as Landmark[];
-  const selectedRegions = geometry?.frames.find((frame) => frame.candidateId === selected?.id)?.regions || [];
+  const eventOffset = geometry?.timeAlignment.clipOffsetSeconds ?? null;
+  const selectedGeometry = geometry?.frames.find((frame) => frame.candidateId === selected?.id);
+  const pointNames = ['left_eye_center', 'right_eye_center', 'nose_point', 'left_mouth_corner', 'right_mouth_corner'];
+  const selectedLandmarks = pointNames.map((name) => {
+    const point = selectedGeometry?.landmarks.find((item) => item.name === name);
+    return point?.status === 'detector_point_observed' ? point.point : null;
+  });
+  const selectedRegions = selectedGeometry?.regions || [];
+  const imageWidth = selectedGeometry?.landmarkImageSize.width || 1;
+  const imageHeight = selectedGeometry?.landmarkImageSize.height || 1;
   const eventMarker = record?.result?.windowStart != null && record?.result?.windowEnd != null && eventOffset != null
     ? Math.min(100, Math.max(0, ((eventOffset - record.result.windowStart) / Math.max(.001, record.result.windowEnd - record.result.windowStart)) * 100)) : null;
   const noFaceSamples = record?.result?.personWithoutFaceSamples || [];
-  const eyeLineDegrees = selectedLandmarks.length >= 2
+  const eyeLineDegrees = selectedLandmarks[0] && selectedLandmarks[1]
     ? Math.atan2(selectedLandmarks[1][1] - selectedLandmarks[0][1], selectedLandmarks[1][0] - selectedLandmarks[0][0]) * 180 / Math.PI
     : null;
 
@@ -141,10 +150,13 @@ export default function GeometryResearch({ analyses, analysisId, onSelect }: Pro
         {analyses.filter((item) => item.status === 'completed').map((item) => <option key={item.id} value={item.id}>{item.caseRef || item.clipName} · {item.transactionTime}</option>)}
       </select>
     </section>
-    {!record ? <section className="panel geometry-empty"><FileVideo2 size={24} /><h2>Choose a completed case</h2><p>This workspace shows source-linked landmarks and conservative visibility availability for that review.</p></section> : <>
+    {error ? <section className="panel geometry-empty" role="alert"><h2>Could not load the investigation</h2><p>{error}</p><button className="button button-outline" type="button" onClick={() => { setError(''); setRetry((value) => value + 1); }}>Retry</button></section>
+      : !record && activeId ? <section className="panel geometry-empty" role="status"><h2>{processing ? 'Analysis in progress' : 'Loading investigation'}</h2></section>
+      : !record ? <section className="panel geometry-empty"><FileVideo2 size={24} /><h2>Choose a completed case</h2><p>This workspace shows source-linked landmarks and conservative visibility availability for that review.</p></section> : <>
       <section className="panel geometry-time-panel">
         <div className="geometry-section-heading"><div><h2>Incident time alignment</h2><p>{record.clipName} · source clip stays unchanged</p></div><span className="local-chip"><Clock3 size={14} /> CLIP OFFSET {eventOffset == null ? 'UNAVAILABLE' : formatDuration(eventOffset)}</span></div>
-        {record.timeMode === 'absolute' && <p className="geometry-time-explain">Bank event: <strong>{record.transactionTime}</strong> · CCTV clip starts: <strong>{record.clipStartTime || 'not recorded'}</strong>. The clip-relative event offset is the difference between those timestamps. Use the same clock basis/time zone for both source timestamps.</p>}
+        {eventOffset == null && <p>{geometry?.timeAlignment.clockBasis}</p>}
+        {record.timeMode === 'absolute' && eventOffset != null && <p className="geometry-time-explain">Bank event: <strong>{record.transactionTime}</strong> · CCTV clip starts: <strong>{record.clipStartTime || 'not recorded'}</strong>. The clip-relative event offset is the difference between those timestamps. Use the same clock basis/time zone for both source timestamps.</p>}
         <div className="geometry-time-rail"><span>{formatDuration(record.result.windowStart || 0)}</span><div className="geometry-rail" aria-label="Candidate frame timeline">{eventMarker != null && <i className="geometry-event-marker" style={{ left: `${eventMarker}%` }} title={`Incident at ${formatDuration(eventOffset!)}`} />}{noFaceSamples.map((seconds) => <button type="button" className="geometry-no-face" key={`miss-${seconds}`} style={{ left: `${Math.min(99, Math.max(1, ((seconds - (record.result.windowStart || 0)) / Math.max(.001, (record.result.windowEnd || 0) - (record.result.windowStart || 0))) * 100))}%` }} onClick={() => { if (video.current) video.current.currentTime = seconds; }} title={`Person sample without a saved face candidate at ${formatDuration(seconds)}`} aria-label={`Seek to sample without face candidate at ${formatDuration(seconds)}`} />)}{frames.map((frame) => <button type="button" key={frame.id} style={{ left: `${Math.min(99, Math.max(1, ((frame.time - (record.result.windowStart || 0)) / Math.max(.001, (record.result.windowEnd || 0) - (record.result.windowStart || 0))) * 100))}%` }} onClick={() => seek(frame)} title={`${frame.timeLabel}, track ${frame.trackId}`} aria-label={`Inspect extracted face frame at ${frame.timeLabel}`} />)}</div><span>{formatDuration(record.result.windowEnd || 0)}</span></div>
         <div className="geometry-time-legend"><span><i className="geometry-legend-event" />Incident time</span><span><i className="geometry-legend-candidate" />Saved face candidate</span><span><i className="geometry-legend-missed" />Person sample without face candidate</span><span>{record.result.sampledFrames || 0} samples · {frames.length} saved candidates</span></div>
         <div className="geometry-formula"><strong>Example:</strong> CCTV starts 14:00, incident is 16:00 → offset 02:00:00 (7,200 seconds). A ±15-second review window is 15:59:45–16:00:15 on that same clock.</div>
@@ -157,10 +169,10 @@ export default function GeometryResearch({ analyses, analysisId, onSelect }: Pro
           {frames.length ? <div className="geometry-frame-grid">{frames.map((frame, index) => <button type="button" key={frame.id} className={`geometry-frame ${selected?.id === frame.id ? 'geometry-frame-active' : ''}`} onClick={() => seek(frame)}><img src={frame.imageUrl} alt={`Original extracted face crop ${index + 1} at ${frame.timeLabel}`} /><span><strong>{frame.timeLabel}</strong><small>Track {String(frame.trackId).padStart(2, '0')} · quality {Math.round(frame.score)}/100</small></span></button>)}</div> : <p className="geometry-empty-inline">No face candidates were saved in this analysis. Source video remains available above.</p>}
         </section>
         <section className="panel geometry-research-panel"><div className="geometry-section-heading"><div><h2>3D geometry research view</h2><p>Interactive synthetic reference surface. Not generated from a person or CCTV frame.</p></div><button className="button button-outline button-compact" type="button" onClick={() => setWireframe((value) => !value)}>{wireframe ? 'Solid mesh' : 'Wireframe'}</button></div>
-          <SyntheticMesh wireframe={wireframe} zoom={zoom} points={selectedLandmarks} />
+          <SyntheticMesh wireframe={wireframe} zoom={zoom} />
           <label className="geometry-zoom">Zoom <input type="range" min="0.65" max="1.5" step="0.05" value={zoom} onChange={(event) => setZoom(Number(event.target.value))} /><span>{Math.round(zoom * 100)}%</span><button className="text-button" type="button" onClick={() => setZoom(1)}><RotateCcw size={13} /> Reset</button></label>
           <div className="geometry-provenance"><AlertTriangle size={16} /><p>Rotation is a UI interaction with a procedural mesh only. It does not reconstruct hidden facial geometry. No mesh is saved as case evidence.</p></div>
-          {selected && <div className="geometry-observed"><h3>Observed detector points · {selected.timeLabel}</h3><div className="geometry-landmark-compare"><div className="geometry-landmark-image"><img src={selected.imageUrl} alt="Original face crop" />{selectedLandmarks.length >= 5 && <svg viewBox={`0 0 ${selected.metrics.landmarkWidth || 1} ${selected.metrics.landmarkHeight || 1}`} preserveAspectRatio="none" aria-label="Five measured detector point locations">{selectedLandmarks.slice(0, 5).map(([x, y], index) => <g key={index}><circle cx={x} cy={y} r={(selected.metrics.landmarkWidth || 1) * .018} /><text x={x + (selected.metrics.landmarkWidth || 1) * .025} y={y}>{index + 1}</text></g>)}</svg>}</div><div className="geometry-point-list">{['Left eye centre', 'Right eye centre', 'Nose point', 'Left mouth corner', 'Right mouth corner'].map((name, index) => <span key={name}><i />{name}: {selectedLandmarks[index] ? 'measured in crop' : 'unavailable'}</span>)}</div></div><div className="geometry-signal-line"><span>Sharpness / blur proxy: {selected.metrics.sharpness}/100</span><span>Illumination: {selected.metrics.illumination}/100</span><span>Eye-line angle: {eyeLineDegrees == null ? 'unavailable' : `${eyeLineDegrees.toFixed(1)}° in image plane`}</span><span>Yaw / pitch / depth: unavailable</span></div><small>These are five existing detector landmarks, not MediaPipe’s 478-point Face Landmarker output. The eye-line angle is an uncalibrated 2D image measurement.</small></div>}
+          {selected && <div className="geometry-observed"><h3>Observed detector points · {selected.timeLabel}</h3><div className="geometry-landmark-compare"><div className="geometry-landmark-image"><img src={selected.imageUrl} alt="Original face crop" />{selectedLandmarks.some(Boolean) && <svg viewBox={`0 0 ${imageWidth} ${imageHeight}`} preserveAspectRatio="none" aria-label="Measured detector point locations">{selectedLandmarks.map((point, index) => point && <g key={pointNames[index]}><circle cx={point[0]} cy={point[1]} r={imageWidth * .018} /><text x={point[0] + imageWidth * .025} y={point[1]}>{index + 1}</text></g>)}</svg>}</div><div className="geometry-point-list">{['Left eye centre', 'Right eye centre', 'Nose point', 'Left mouth corner', 'Right mouth corner'].map((name, index) => <span key={name}><i />{name}: {selectedLandmarks[index] ? 'measured in crop' : 'unavailable'}</span>)}</div></div><div className="geometry-signal-line"><span>Sharpness / blur proxy: {selected.metrics.sharpness}/100</span><span>Illumination: {selected.metrics.illumination}/100</span><span>Eye-line angle: {eyeLineDegrees == null ? 'unavailable' : `${eyeLineDegrees.toFixed(1)}° in image plane`}</span><span>Yaw / pitch / depth: unavailable</span></div><small>These are five existing detector landmarks, not MediaPipe’s 478-point Face Landmarker output. The eye-line angle is an uncalibrated 2D image measurement.</small></div>}
         </section>
       </div>
       <section className="panel geometry-visibility-panel"><div className="geometry-section-heading"><div><h2>Facial region observability</h2><p>Region-level occlusion labels require a validated segmentation model; the current five-point detector does not supply that evidence.</p></div><span className="local-chip"><ShieldCheck size={14} /> SOURCE LINKED</span></div>

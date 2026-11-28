@@ -204,6 +204,7 @@ export type JournalRow = {
   status: string;
   offsetSeconds: number;
   inClip: boolean;
+  error?: string;
   disputed: boolean;
   analysisId?: string;
 };

@@ -259,6 +259,7 @@ def _candidate_or_404(candidate_id: str) -> dict:
 
 def _public_candidate(row: dict) -> dict:
     flags = store.json_load(row.get("flags_json"), [])
+    saved_metrics = store.json_load(row.get("metrics_json"), {})
     return {
         "id": row["id"],
         "analysisId": row["analysis_id"],
@@ -276,8 +277,9 @@ def _public_candidate(row: dict) -> dict:
             # These five detector landmarks are measurements in the saved face
             # crop. They are not a dense mesh and cannot support hidden-region
             # reconstruction or calibrated 3D measurements.
-            **{key: store.json_load(row.get("metrics_json"), {}).get(key)
+            **{key: saved_metrics.get(key)
                for key in ("landmarks", "landmarkWidth", "landmarkHeight")},
+            **({"resolution": saved_metrics["resolution"]} if saved_metrics.get("resolution") is not None else {}),
         },
         "flags": flags,
         "bbox": store.json_load(row.get("bbox_json"), []),
@@ -1100,10 +1102,11 @@ def enhance_confirmed_faces(payload: FaceFusionRequest) -> JSONResponse:
         # landmarks already measured on that source frame as a fallback, so a
         # real candidate is not discarded just because its saved crop is tiny.
         ranked.append((row, crop, quality(crop, detector, geometry, allow_geometry_fallback=True), geometry))
+    ranked = [item for item in ranked if item[2]["metrics"] is not None]
     ranked.sort(key=lambda item: item[2]["score"], reverse=True)
-    rows, crops, scores, geometries = zip(*ranked)
-    if scores[0]["score"] <= 0:
+    if not ranked:
         raise HTTPException(422, "Selected frames mein face verify nahi hua. Clearer face wale frames chunein.")
+    rows, crops, scores, geometries = zip(*ranked)
     image, used = enhance(crops, [item["score"] for item in scores])
     output_quality = scores[0]
     fallback = None
@@ -1373,7 +1376,7 @@ def list_analyses() -> list[dict]:
             "status": r["status"],
             "error": r["error"],
             "createdAt": r["created_at"],
-            "result": store.json_load(r["result_json"], {}),
+            "result": {key: value for key, value in store.json_load(r["result_json"], {}).items() if key != "candidates"},
             "candidates": candidates_by_analysis[r["id"]],
         }
         for r in rows
@@ -1389,10 +1392,7 @@ def get_analysis(analysis_id: str) -> dict:
         clip = store.row_dict(db.execute("SELECT * FROM clips WHERE id=?", (row["clip_id"],)).fetchone())
         candidates = db.execute("SELECT * FROM candidates WHERE analysis_id=? ORDER BY frame_seconds, score DESC", (analysis_id,)).fetchall()
         observations = db.execute("SELECT * FROM footage_observations WHERE analysis_id=? ORDER BY frame_seconds, rowid", (analysis_id,)).fetchall()
-    try:
-        offset = analysis.transaction_offset(row)
-    except (ValueError, TypeError):
-        offset = None
+    offset, clock_basis = analysis.saved_transaction_anchor(row)
     return {
         "id": row["id"],
         "clipId": row["clip_id"],
@@ -1401,6 +1401,7 @@ def get_analysis(analysis_id: str) -> dict:
         "transactionTime": row["transaction_time"],
         "transactionRef": row["transaction_ref"],
         "transactionOffsetSeconds": offset,
+        "transactionClockBasis": clock_basis,
         "caseRef": row.get("case_ref", ""),
         "timeMode": row["time_mode"],
         "clipStartTime": row["clip_start_time"],
@@ -1426,16 +1427,18 @@ def get_geometry_observations(analysis_id: str) -> dict:
             raise HTTPException(404, "Analysis not found")
         clip = store.row_dict(db.execute("SELECT * FROM clips WHERE id=?", (row["clip_id"],)).fetchone())
         candidates = db.execute("SELECT * FROM candidates WHERE analysis_id=? ORDER BY frame_seconds, score DESC", (analysis_id,)).fetchall()
-    try:
-        offset = analysis.transaction_offset(row)
-    except (ValueError, TypeError):
-        offset = None
+    offset, clock_basis = analysis.saved_transaction_anchor(row)
     result = store.json_load(row["result_json"], {})
+    legacy_metrics = {item["id"]: item.get("metrics") or {} for item in result.get("candidates", []) if "id" in item}
     frames = []
     for candidate in candidates:
         item = dict(candidate)
-        metrics = store.json_load(item.get("metrics_json"), {})
-        width, height = int(metrics.get("landmarkWidth", 0)), int(metrics.get("landmarkHeight", 0))
+        metrics = store.json_load(item.get("metrics_json"), {}) or legacy_metrics.get(item["id"], {})
+        width, height = int(metrics.get("landmarkWidth") or 0), int(metrics.get("landmarkHeight") or 0)
+        if metrics.get("landmarks") and (width <= 0 or height <= 0):
+            crop = cv2.imread(item["image_path"])
+            if crop is not None:
+                height, width = crop.shape[:2]
         frames.append({
             "candidateId": item["id"],
             "clipTimeSeconds": float(item["frame_seconds"]),
@@ -1449,7 +1452,7 @@ def get_geometry_observations(analysis_id: str) -> dict:
         })
     return {
         "analysisId": analysis_id,
-        "timeAlignment": {"mode": row["time_mode"], "eventTimestamp": row["transaction_time"], "clipStartTimestamp": row["clip_start_time"], "clipOffsetSeconds": offset, "windowStartSeconds": result.get("windowStart"), "windowEndSeconds": result.get("windowEnd"), "clockBasis": "Clip and incident timestamps must use the same clock and time zone."},
+        "timeAlignment": {"mode": row["time_mode"], "eventTimestamp": row["transaction_time"], "clipStartTimestamp": row["clip_start_time"], "clipOffsetSeconds": offset, "windowStartSeconds": result.get("windowStart"), "windowEndSeconds": result.get("windowEnd"), "clockBasis": clock_basis},
         "sourceEvidence": {"clipId": clip["id"], "filename": clip["filename"], "sha256": clip["sha256"]},
         "method": "Existing SCRFD/YuNet five-point detector landmarks and saved source-linked quality signals only.",
         "limitations": ["No MediaPipe 478-point landmarks are installed in this analysis path.", "No DECA, FLAME, 3DDFA-V2, or Depth Anything model output is produced.", "No concealed anatomy, mask/headwear class, identity, calibrated 3D measurement, or depth is inferred."],
@@ -1457,9 +1460,21 @@ def get_geometry_observations(analysis_id: str) -> dict:
     }
 
 
+class FrameArchiveResponse(StreamingResponse):
+    def __init__(self, archive, *, headers):
+        self.archive = archive
+        super().__init__(iter(lambda: archive.read(64 * 1024), b""), media_type="application/zip", headers=headers)
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.archive.close()
+
+
 @app.get("/api/analyses/{analysis_id}/persons/{person_id}/frames.zip")
 def export_person_frames(analysis_id: str, person_id: str, request: Request) -> StreamingResponse:
-    """Export every saved source frame and face crop in one local review group."""
+    """Export review JPEGs and saved crops for one local review group."""
     with store.connect() as db:
         analysis_row = store.row_dict(db.execute("SELECT * FROM analyses WHERE id=?", (analysis_id,)).fetchone())
         if not analysis_row or analysis_row["status"] != "completed":
@@ -1478,10 +1493,11 @@ def export_person_frames(analysis_id: str, person_id: str, request: Request) -> 
     if not cap.isOpened():
         cap.release()
         raise HTTPException(409, "Source clip could not be opened for frame export")
-    buffer = io.BytesIO()
+    archive = None
     records = []
     try:
-        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as bundle:
+        archive = tempfile.TemporaryFile(mode="w+b")
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
             for index, candidate in enumerate(selected_rows, start=1):
                 crop_path = Path(candidate["image_path"])
                 if not crop_path.is_file():
@@ -1492,13 +1508,16 @@ def export_person_frames(analysis_id: str, person_id: str, request: Request) -> 
                 ok, source_frame = cap.retrieve()
                 if not ok or source_frame is None:
                     raise HTTPException(409, f"Source frame at {seconds:.3f}s could not be decoded")
-                encoded = cv2.imencode(".jpg", source_frame, [cv2.IMWRITE_JPEG_QUALITY, 96])[1]
-                if encoded is None:
+                encoded_ok, encoded = cv2.imencode(".jpg", source_frame, [cv2.IMWRITE_JPEG_QUALITY, 96])
+                if not encoded_ok or encoded is None:
                     raise HTTPException(500, "Source frame encoding failed")
                 source_bytes = encoded.tobytes()
-                crop_bytes = crop_path.read_bytes()
+                try:
+                    crop_bytes = crop_path.read_bytes()
+                except OSError as exc:
+                    raise HTTPException(409, "A saved face crop could not be read; export stopped") from exc
                 stem = f"{index:04d}-t{seconds:010.3f}-track{int(candidate['track_id']):03d}"
-                source_name = f"source-frames/{stem}.jpg"
+                source_name = f"review-frames/{stem}.jpg"
                 crop_name = f"face-crops/{stem}.jpg"
                 bundle.writestr(source_name, source_bytes)
                 bundle.writestr(crop_name, crop_bytes)
@@ -1506,28 +1525,35 @@ def export_person_frames(analysis_id: str, person_id: str, request: Request) -> 
                     "index": index, "candidateId": candidate["id"], "timeSeconds": seconds,
                     "trackId": int(candidate["track_id"]), "qualityScore": float(candidate["score"]),
                     "flags": store.json_load(candidate.get("flags_json"), []),
-                    "sourceFrame": source_name, "sourceFrameSha256": hashlib.sha256(source_bytes).hexdigest(),
+                    "reviewFrame": source_name, "reviewFrameSha256": hashlib.sha256(source_bytes).hexdigest(),
                     "faceCrop": crop_name, "faceCropSha256": hashlib.sha256(crop_bytes).hexdigest(),
                 })
             bundle.writestr("frame-manifest.json", json.dumps({
                 "notice": "Review export; similarity groups are aids and do not verify identity.",
                 "analysisId": analysis_id, "clipName": clip["filename"], "personGroup": group,
+                "uploadedVideoSha256": clip["sha256"], "reviewVideoSha256": clip["analysis_sha256"],
+                "decodedFrom": "reviewVideo", "frameType": "Extracted review JPEG",
                 "frameCount": len(records), "frames": records,
             }, ensure_ascii=False, indent=2))
+        archive.seek(0)
+        with store.connect() as db:
+            store.append_audit(
+                db, "frames.person_exported", uuid.uuid4().hex,
+                f"Exported {len(records)} extracted review JPEGs and face crops from {analysis_id}/{person_id}. "
+                f"Uploaded SHA-256 {clip['sha256']}. Decoded review video SHA-256 {clip['analysis_sha256']}.",
+                now(), request.state.session["user"]["id"],
+            )
+        safe_person = person_id.replace("/", "-")
+        return FrameArchiveResponse(archive, headers={
+            "Content-Disposition": f'attachment; filename="{safe_person}-all-frames.zip"',
+            "Cache-Control": "private, no-store",
+        })
+    except BaseException:
+        if archive is not None:
+            archive.close()
+        raise
     finally:
         cap.release()
-    buffer.seek(0)
-    with store.connect() as db:
-        store.append_audit(
-            db, "frames.person_exported", uuid.uuid4().hex,
-            f"Exported {len(records)} original context frames and face crops from {analysis_id}/{person_id}",
-            now(), request.state.session["user"]["id"],
-        )
-    safe_person = person_id.replace("/", "-")
-    return StreamingResponse(buffer, media_type="application/zip", headers={
-        "Content-Disposition": f'attachment; filename="{safe_person}-all-frames.zip"',
-        "Cache-Control": "private, no-store",
-    })
 
 
 class FootageObservationRequest(BaseModel):
@@ -1746,6 +1772,8 @@ def _parse_ej_text_entries(raw_text: str, default_atm_id: str) -> list[dict[str,
     if starts:
         blocks = [raw_text[item.start():starts[i + 1].start() if i + 1 < len(starts) else len(raw_text)]
                   for i, item in enumerate(starts)]
+        if starts[0].start() > 0:
+            blocks.insert(0, raw_text[:starts[0].start()])
     else:
         blocks = re.split(r"[\-─]{8,}", raw_text)
 
@@ -1852,16 +1880,10 @@ def match_transaction_journal(payload: JournalMatchRequest) -> dict:
         status = row["status"]
         atm_id = row["atm_id"]
         txn_dt, ts_iso = _parse_journal_datetime(ts_raw)
-        if txn_dt is not None:
-            cmp_start = clip_start
-            # Compare in wall-clock local time if either timestamp omits timezone offset
-            if txn_dt.tzinfo is None and cmp_start.tzinfo is not None:
-                cmp_start = cmp_start.replace(tzinfo=None)
-            elif txn_dt.tzinfo is not None and cmp_start.tzinfo is None:
-                txn_dt = txn_dt.replace(tzinfo=None)
-            offset = int((txn_dt - cmp_start).total_seconds())
-        else:
-            offset = -1
+        error = "Invalid journal timestamp." if txn_dt is None else None
+        if txn_dt is not None and not analysis.same_timezone_basis(txn_dt, clip_start):
+            error = analysis.TIMEZONE_BASIS_ERROR
+        offset = int((txn_dt - clip_start).total_seconds()) if error is None else -1
         in_clip = 0 <= offset < float(clip["duration"])
         disputed = any(word in status.lower() for word in ("dispute", "fraud", "skim", "suspect", "alert", "fail"))
         item = {
@@ -1874,6 +1896,8 @@ def match_transaction_journal(payload: JournalMatchRequest) -> dict:
             "inClip": in_clip,
             "disputed": disputed,
         }
+        if error:
+            item["error"] = error
         if in_clip and payload.auto_queue and (disputed or len(queued_ids) == 0):
             job = _queue_analysis_job(
                 clip,
@@ -2983,7 +3007,6 @@ def _render_evidence_pdf_bytes(analysis_id: str) -> bytes:
         raise HTTPException(409, "Forensic evidence sheet is available after analysis completes.")
     signed = _build_evidence_manifest(analysis_id)
     clip = _clip_or_404(record["clipId"])
-    dossier = _active_dossier()
     template_path = Path(__file__).resolve().parents[1] / "PS04_demo_data/00_format_samples/evidence_sheet_TEMPLATE.html"
     try:
         template_html = template_path.read_text(encoding="utf-8")
@@ -3024,11 +3047,11 @@ def _render_evidence_pdf_bytes(analysis_id: str) -> bytes:
         para("Generated by Drishti Forensic Review · For officer review only · Not an identification", styles["subtitle"]),
     ]
 
-    case_no = record.get("caseRef") or dossier.get("firNumber") or "Not supplied"
-    transaction = (
-        f"ATM {dossier.get('atmId') or clip.get('camera_id')} · {record.get('transactionTime') or 'Not supplied'} · "
-        f"Amount {dossier.get('lossInr') or 'Not supplied'} · RRN {record.get('transactionRef') or 'Not supplied'} · Card not supplied"
-    )
+    case_no = record.get("caseRef") or "Not supplied"
+    transaction_parts = [f"ATM {clip.get('camera_id')}", record.get("transactionTime") or "Not supplied"]
+    if record.get("transactionRef"):
+        transaction_parts.append(f"Reference {record['transactionRef']}")
+    transaction = " | ".join(transaction_parts)
     resolution = f"{clip.get('width') or '—'} × {clip.get('height') or '—'}"
     source_video = (
         f"{clip.get('filename') or record.get('clipName')} · SHA-256 {clip.get('sha256') or 'Not supplied'} · "
@@ -3040,7 +3063,7 @@ def _render_evidence_pdf_bytes(analysis_id: str) -> bytes:
         alignment = f"Clip start timestamp: {record.get('clipStartTime') or 'Not supplied'}; search window ±{record.get('windowSeconds', 0)} s."
     else:
         alignment = f"Clip-relative transaction time; camera clock offset not supplied; search window ±{record.get('windowSeconds', 0)} s."
-    alignment += f" Matched video time {clock(transaction_offset)}."
+    alignment += f" Matched video time {clock(transaction_offset)}." if transaction_offset is not None else " Saved scan window has no verified transaction anchor."
     ranked = sorted(record.get("candidates") or [], key=lambda item: float(item.get("score", 0)), reverse=True)[:3]
     frame_table_width = usable_width * .72 - 18
     frame_width = frame_table_width / 3 - 14
@@ -3082,7 +3105,7 @@ def _render_evidence_pdf_bytes(analysis_id: str) -> bytes:
         flags.extend(candidate.get("flags") or [])
     score_text = " · ".join(metrics_lines) or "No face-candidate scores available."
     reliability_text = " · ".join(dict.fromkeys(flags)) or "No reliability flags recorded."
-    verified_by = dossier.get("ioName") or "Not supplied"
+    exported_at = now()
     audit_id = (signed.get("auditHeadHash") or "")[:24] or "Not supplied"
 
     rows = [
@@ -3095,7 +3118,8 @@ def _render_evidence_pdf_bytes(analysis_id: str) -> bytes:
         [para("Reliability flags", styles["label"]), para(reliability_text)],
         [para("Face search results", styles["label"]), para("Not attached to this sheet. Run a separate search and verify each result manually.")],
         [para("Enhancement", styles["label"]), para("Original CCTV crops are shown. Any enhanced review image must remain separately labelled; source footage is unchanged.")],
-        [para("Prepared / verified by", styles["label"]), para(f"{verified_by} · {now()} · Audit head {audit_id}", styles["small"])],
+        [para("Export timestamp", styles["label"]), para(exported_at, styles["small"])],
+        [para("Audit head", styles["label"]), para(audit_id, styles["small"])],
     ]
     table = Table(rows, colWidths=[usable_width * .28, usable_width * .72], repeatRows=0, hAlign="LEFT")
     table.setStyle(TableStyle([
@@ -3126,7 +3150,7 @@ def _render_evidence_pdf_bytes(analysis_id: str) -> bytes:
 def evidence_pdf(analysis_id: str) -> StreamingResponse:
     pdf_bytes = _render_evidence_pdf_bytes(analysis_id)
     with store.connect() as db:
-        store.append_audit(db, "evidence.pdf_exported", analysis_id, "Exported sealed PDF evidence sheet", now())
+        store.append_audit(db, "evidence.pdf_exported", analysis_id, "Exported PDF evidence sheet", now())
     safe_id = re.sub(r"[^a-zA-Z0-9-]", "", analysis_id)[:24]
     return StreamingResponse(
         io.BytesIO(pdf_bytes),
