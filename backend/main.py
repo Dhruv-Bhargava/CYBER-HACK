@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import uuid
+import webbrowser
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -28,7 +29,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import cv2
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -40,7 +41,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
 from backend import analysis, auth, blockchain, forensics, store, streams
-from backend import cloudflare_image, gemini_browser
+from backend import cloudflare_image, gemini_automation, gemini_handoff
 from backend.face_enhancement import enhance, enhance_nearby, quality
 from backend.security import encrypt_snapshot, sign_manifest, verify_manifest
 from security_portal import router as security_portal_router
@@ -1048,8 +1049,8 @@ class AiIllustrationRequest(BaseModel):
     cloud_transfer_confirmed: bool
 
 
-class GeminiBrowserRequest(BaseModel):
-    candidate_ids: list[str] = Field(min_length=2, max_length=2)
+class GeminiHandoffRequest(BaseModel):
+    candidate_ids: list[str] = Field(min_length=2, max_length=8)
     same_person_confirmed: bool
     gemini_transfer_confirmed: bool
 
@@ -1058,117 +1059,147 @@ _gemini_jobs: dict[str, dict] = {}
 _gemini_lock = threading.Lock()
 
 
-def _gemini_job_or_404(job_id: str, request: Request) -> dict:
-    with _gemini_lock:
-        job = _gemini_jobs.get(job_id)
-    if not job or job["owner"] != request.state.session["user"]["id"]:
-        raise HTTPException(404, "Gemini browser job nahi mila.")
-    return job
-
-
-@app.post("/api/gemini-browser/jobs")
-def start_gemini_browser(payload: GeminiBrowserRequest, request: Request) -> dict:
-    ids = payload.candidate_ids
+@app.post("/api/gemini-automation/jobs")
+def start_gemini_automation(payload: GeminiHandoffRequest, request: Request) -> dict:
     if not payload.same_person_confirmed or not payload.gemini_transfer_confirmed:
-        raise HTTPException(400, "Same person aur Gemini ko frames bhejne ki confirmation chahiye.")
-    if len(set(ids)) != 2:
-        raise HTTPException(400, "Do alag face frames chunein.")
+        raise HTTPException(400, "Same person aur Google upload ki confirmation chahiye.")
+    rows = _gemini_handoff_rows(payload.candidate_ids)
+    try:
+        browser = gemini_automation.default_browser()
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(503, str(exc)) from exc
     with _gemini_lock:
         for old_id, old_job in list(_gemini_jobs.items()):
             if old_job["stage"] in {"completed", "failed"} and time.monotonic() - old_job["created"] > 1800:
                 del _gemini_jobs[old_id]
         if any(job["stage"] not in {"completed", "failed"} for job in _gemini_jobs.values()):
-            raise HTTPException(409, "Gemini browser mein ek image pehle se ban rahi hai.")
-    with store.connect() as db:
-        rows = db.execute(
-            """SELECT c.* FROM candidates c JOIN analyses a ON a.id=c.analysis_id
-               WHERE a.status='completed' AND c.id IN (?,?)""", ids,
-        ).fetchall()
-    if (len(rows) != 2 or len({(row["analysis_id"], row["track_id"]) for row in rows}) != 1
-            or any(row["track_id"] <= 0 or row["review_status"] == "rejected" for row in rows)
-            or len({row["frame_seconds"] for row in rows}) != 2):
-        raise HTTPException(400, "Ek hi person track ke do alag, available frames chunein.")
-    by_id = {row["id"]: row for row in rows}
-    crops = [cv2.imread(by_id[candidate_id]["image_path"]) for candidate_id in ids]
-    if any(crop is None for crop in crops):
-        raise HTTPException(409, "Source face frame khul nahi saka.")
-    try:
-        gemini_browser.browser_path()
-    except RuntimeError as exc:
-        raise HTTPException(503, str(exc)) from exc
-    owner = request.state.session["user"]["id"]
-    job_id = uuid.uuid4().hex
-    job = {"owner": owner, "stage": "opening", "message": "Gemini browser khul raha hai…",
-           "image": None, "manual_image": None, "created": time.monotonic()}
-    with _gemini_lock:
-        if any(existing["stage"] not in {"completed", "failed"} for existing in _gemini_jobs.values()):
-            raise HTTPException(409, "Gemini browser mein ek image pehle se ban rahi hai.")
+            raise HTTPException(409, "Gemini ka ek kaam pehle se chal raha hai.")
+        job_id = uuid.uuid4().hex
+        owner = request.state.session["user"]["id"]
+        job = {"owner": owner, "stage": "opening", "message": "Browser khul raha hai…",
+               "image": None, "created": time.monotonic()}
         _gemini_jobs[job_id] = job
 
     def report(stage: str, message: str) -> None:
         with _gemini_lock:
             job["stage"], job["message"] = stage, message
 
-    def manual_result() -> bytes | None:
-        with _gemini_lock:
-            return job["manual_image"]
-
     def work() -> None:
         actor = store.AUDIT_ACTOR.set(owner)
         try:
-            generated = gemini_browser.run(crops, report, manual_result)
-            labelled = cloudflare_image.label_image(generated)
+            image = gemini_automation.run([Path(row["image_path"]) for row in rows], report)
+            labelled = cloudflare_image.label_image(image)
             with store.connect() as db:
-                store.append_audit(db, "faces.gemini_browser_illustration_generated", job_id, json.dumps({
-                    "candidateIds": ids, "outputSha256": hashlib.sha256(labelled).hexdigest(),
-                    "note": "AI generated illustration, not evidence; selected crops sent to Gemini web app",
+                store.append_audit(db, "faces.gemini_automation_generated", job_id, json.dumps({
+                    "candidateIds": payload.candidate_ids, "browser": browser,
+                    "outputSha256": hashlib.sha256(labelled).hexdigest(),
+                    "note": "AI output captured from Gemini web browser; not CCTV evidence",
                 }), now())
             with _gemini_lock:
-                job["image"] = labelled
-                job["manual_image"] = None
-                job["stage"] = "completed"
-                job["message"] = "AI illustration taiyar hai. Original CCTV frames alag rakhein."
+                job.update(stage="completed", message="AI tasveer taiyar hai.", image=labelled)
         except Exception as exc:
-            logging.getLogger(__name__).exception("Gemini browser image job failed")
+            logging.getLogger(__name__).exception("Gemini automation failed")
             with _gemini_lock:
-                job["stage"] = "failed"
-                job["message"] = str(exc) if isinstance(exc, (RuntimeError, ValueError)) else "Gemini browser ka kaam poora nahi hua. Dobara koshish karein."
+                job.update(stage="failed", message=str(exc) if isinstance(exc, (RuntimeError, ValueError)) else
+                           "Gemini automation poori nahi hui. Manual handoff use karein.")
         finally:
             store.AUDIT_ACTOR.reset(actor)
 
-    threading.Thread(target=work, name=f"gemini-browser-{job_id[:8]}", daemon=True).start()
-    return {"jobId": job_id, "stage": "opening"}
+    threading.Thread(target=work, name=f"gemini-{job_id[:8]}", daemon=True).start()
+    return {"jobId": job_id, "stage": "opening", "browser": browser}
 
 
-@app.get("/api/gemini-browser/jobs/{job_id}")
-def get_gemini_browser(job_id: str, request: Request) -> dict:
-    job = _gemini_job_or_404(job_id, request)
+@app.get("/api/gemini-automation/jobs/{job_id}")
+def get_gemini_automation(job_id: str, request: Request) -> dict:
     with _gemini_lock:
+        job = _gemini_jobs.get(job_id)
+        if not job or job["owner"] != request.state.session["user"]["id"]:
+            raise HTTPException(404, "Gemini job nahi mila.")
         result = {"jobId": job_id, "stage": job["stage"], "message": job["message"]}
         if job["stage"] == "completed" and job["image"]:
             result["imageUrl"] = "data:image/png;base64," + base64.b64encode(job["image"]).decode("ascii")
             result["label"] = cloudflare_image.NOTICE
-    return result
+        return result
 
 
-@app.post("/api/gemini-browser/jobs/{job_id}/image")
-async def import_gemini_browser_image(job_id: str, request: Request) -> dict:
-    job = _gemini_job_or_404(job_id, request)
-    content_length = request.headers.get("content-length", "")
-    if content_length.isdigit() and int(content_length) > 15_000_000:
-        raise HTTPException(413, "Gemini image 15 MB se chhoti honi chahiye.")
+def _gemini_handoff_rows(ids: list[str]) -> list[dict]:
+    if not 2 <= len(ids) <= 8 or len(set(ids)) != len(ids):
+        raise HTTPException(400, "Ek hi person ke 2 se 8 alag frames chunein.")
+    placeholders = ",".join("?" for _ in ids)
+    with store.connect() as db:
+        found = db.execute(
+            f"""SELECT c.* FROM candidates c JOIN analyses a ON a.id=c.analysis_id
+                WHERE a.status='completed' AND c.id IN ({placeholders})""", ids,
+        ).fetchall()
+    if (len(found) != len(ids) or len({(row["analysis_id"], row["track_id"]) for row in found}) != 1
+            or any(row["track_id"] <= 0 or row["review_status"] == "rejected" for row in found)
+            or len({row["frame_seconds"] for row in found}) != len(ids)):
+        raise HTTPException(400, "Ek hi person track ke 2 se 8 available frames chunein.")
+    by_id = {row["id"]: dict(row) for row in found}
+    return [by_id[candidate_id] for candidate_id in ids]
+
+
+@app.post("/api/gemini-handoff/open")
+def open_gemini_handoff(payload: GeminiHandoffRequest, request: Request) -> dict:
+    _gemini_handoff_rows(payload.candidate_ids)
+    if not payload.same_person_confirmed or not payload.gemini_transfer_confirmed:
+        raise HTTPException(400, "Same person aur Google upload ki confirmation chahiye.")
+    with store.connect() as db:
+        store.append_audit(db, "faces.gemini_handoff_prepared", uuid.uuid4().hex, json.dumps({
+            "candidateIds": payload.candidate_ids,
+            "note": "Default browser opened for operator-controlled transfer; no frames sent by Drishti",
+            "actorId": request.state.session["user"]["id"],
+        }), now())
+    opened = webbrowser.open_new_tab(gemini_handoff.URL)
+    return {"opened": opened, "prompt": gemini_handoff.PROMPT,
+            "sourceCandidateIds": payload.candidate_ids}
+
+
+@app.get("/api/gemini-handoff/frames.zip")
+def download_gemini_handoff_frames(request: Request, candidate_ids: list[str] = Query()) -> StreamingResponse:
+    rows = _gemini_handoff_rows(candidate_ids)
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for index, row in enumerate(rows, 1):
+            try:
+                archive.writestr(f"frame-{index:02d}.jpg", Path(row["image_path"]).read_bytes())
+            except OSError:
+                raise HTTPException(409, "Ek source frame khul nahi saka.") from None
+        archive.writestr("prompt.txt", gemini_handoff.PROMPT)
+        archive.writestr("README.txt", "Original CCTV face crops for manual Gemini upload. AI output is not CCTV evidence. Keep the original video separately.\n")
+    output.seek(0)
+    with store.connect() as db:
+        store.append_audit(db, "faces.gemini_handoff_frames_exported", uuid.uuid4().hex,
+                           json.dumps({"candidateIds": candidate_ids,
+                                       "actorId": request.state.session["user"]["id"]}), now())
+    return StreamingResponse(output, media_type="application/zip", headers={
+        "Content-Disposition": 'attachment; filename="drishti-gemini-reference-frames.zip"',
+        "Cache-Control": "private, no-store",
+    })
+
+
+@app.post("/api/gemini-handoff/image")
+async def import_gemini_handoff_image(request: Request, candidate_ids: list[str] = Query()) -> JSONResponse:
+    _gemini_handoff_rows(candidate_ids)
+    length = request.headers.get("content-length", "")
+    if length.isdigit() and int(length) > 15_000_000:
+        raise HTTPException(413, "Image 15 MB se chhoti honi chahiye.")
     image = await request.body()
     if not image or len(image) > 15_000_000:
-        raise HTTPException(413, "Gemini image 15 MB se chhoti honi chahiye.")
+        raise HTTPException(413, "Image 15 MB se chhoti honi chahiye.")
     try:
-        cloudflare_image.label_image(image)
+        labelled = cloudflare_image.label_image(image)
     except ValueError:
         raise HTTPException(400, "Valid image file chunein.") from None
-    with _gemini_lock:
-        if job["stage"] not in {"generating", "manual_result"}:
-            raise HTTPException(409, "Gemini image import abhi zaroori nahi hai.")
-        job["manual_image"] = image
-    return {"accepted": True}
+    with store.connect() as db:
+        store.append_audit(db, "faces.gemini_handoff_image_imported", uuid.uuid4().hex, json.dumps({
+            "candidateIds": candidate_ids, "outputSha256": hashlib.sha256(labelled).hexdigest(),
+            "note": "Operator-imported AI illustration; provider and source unverified; not CCTV evidence",
+            "actorId": request.state.session["user"]["id"],
+        }), now())
+    return JSONResponse({"imageUrl": "data:image/png;base64," + base64.b64encode(labelled).decode("ascii"),
+                         "label": cloudflare_image.NOTICE, "sourceCandidateIds": candidate_ids,
+                         "sourceVerified": False}, headers={"Cache-Control": "private, no-store"})
 
 
 @app.post("/api/face-illustration")
