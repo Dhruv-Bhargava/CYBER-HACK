@@ -1,6 +1,6 @@
 # Drishti Tool — Guided ATM Video Investigation
 
-The website opens with a simple Hinglish path: **Login → Naya case → Video upload → File check → Transaction → Scan → Person chunein → Best frames → Dusri clips → Evidence sheet**. Each screen has one main task. The original specialist workspace remains at `/legacy?tab=desk`, and the security portal at `/security-portal`.
+The advanced dashboard opens at `/`. The simple Hinglish case path is at `/guide`: **Login → Naya case → Video upload → File check → Transaction → Scan → Person chunein → Best frames → Dusri clips → Evidence sheet**. Each guide screen has one main task. The specialist workspace also remains at `/legacy?tab=desk`, and the security portal at `/security-portal`.
 
 **Windows quick start** from PowerShell in this repository:
 
