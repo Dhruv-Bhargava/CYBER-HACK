@@ -10,7 +10,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from backend import advanced_vision, store
+from backend import advanced_vision, face_quality, store
 
 MODEL_DIR = store.ROOT / "models"
 PERSON_MODEL = MODEL_DIR / "person_detection_mediapipe_2023mar.onnx"
@@ -284,6 +284,16 @@ def _occlusion_and_quality(
     if eye_dist < 18.0:
         flags.append("low resolution")
 
+    # Measure vertical pose along the face axis so camera roll does not
+    # make a downward-facing crop look frontal.
+    eyes = (face_row[4:6] + face_row[6:8]) / 2
+    mouth = (face_row[10:12] + face_row[12:14]) / 2
+    axis = mouth - eyes
+    span_squared = float(axis @ axis)
+    nose_fraction = float((face_row[8:10] - eyes) @ axis) / max(span_squared, 1.0)
+    if not 0.30 <= nose_fraction <= 0.75 or span_squared < (0.30 * eye_dist) ** 2:
+        flags.append("limited frontal view")
+
     # Occlusion heuristics (lower-face mask vs upper-face cap/helmet)
     occlusion_penalty = 0.0
     if height >= 28 and width >= 24:
@@ -326,6 +336,15 @@ def _occlusion_and_quality(
         + 0.12 * confidence
     )
     score = max(0.0, raw_score * (1.0 - occlusion_penalty))
+    quality_caps = {
+        "partial face": 60,
+        "limited frontal view": 60,
+        "turned face": 65,
+        "low face confidence": 65,
+        "low resolution": 50,
+        "small face": 55,
+        "soft focus": 65,
+    }
 
     metrics = {
         "sharpness": round(sharp_score * 100),
@@ -335,6 +354,8 @@ def _occlusion_and_quality(
         "confidence": round(confidence * 100),
         "occlusionFree": round(max(0.0, 1.0 - occlusion_penalty * 3.0) * 100),
     }
+    score = face_quality.predict(metrics, score)
+    score = min([score] + [quality_caps[flag] for flag in flags if flag in quality_caps])
     return round(score, 1), metrics, flags
 
 
@@ -472,8 +493,6 @@ def run_analysis(analysis_id: str) -> None:
                     eye_mid = (left_eye_x + right_eye_x) / 2
                     yaw = (nose_x - eye_mid) / max(fw, 1)
                     score, metrics, flags = _occlusion_and_quality(roi, face_row, face, confidence, yaw)
-                    if at_terminal:
-                        score = min(100.0, round(score + 4.0, 1))
                     descriptor, embedding_type = _extract_embedding(roi, face_row, face)
                     landmarks = face_row[4:14].reshape(5, 2) - (max(0, fx), max(0, fy))
                     metrics["landmarks"] = landmarks.tolist()

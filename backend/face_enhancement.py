@@ -14,6 +14,7 @@ def enhance(crops: list[np.ndarray]) -> tuple[np.ndarray, list[int]]:
     pixels = anchor.astype(np.float32)
     weights = np.ones((height, width, 1), dtype=np.float32)
     used = [0]
+    anchor_detail = max(float(cv2.Laplacian(reference, cv2.CV_32F).var()), 1.0)
     for index, crop in enumerate(crops[1:], 1):
         if min(crop.shape[:2]) < 32:
             continue
@@ -38,7 +39,11 @@ def enhance(crops: list[np.ndarray]) -> tuple[np.ndarray, list[int]]:
         compatible = valid & (difference <= 24)
         if compatible.mean() < .65:
             continue
-        weight = compatible[:, :, None].astype(np.float32) * .25
+        detail = float(cv2.Laplacian(gray, cv2.CV_32F).var())
+        # Give better-resolved aligned observations more influence, and
+        # taper weights as disagreement grows to avoid blending artifacts.
+        reliability = min(detail / anchor_detail, 1.0) * score
+        weight = ((1 - difference / 24).clip(0, 1) * compatible * reliability * .5)[..., None]
         pixels += aligned * weight
         weights += weight
         used.append(index)

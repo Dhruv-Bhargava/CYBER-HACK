@@ -6,12 +6,13 @@ export default function CrossCameraFaceReview({ analyses, initialCandidateId }: 
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [reveal, setReveal] = useState(50);
   const [result, setResult] = useState<FaceEnhancement | null>(null);
   const sources = analyses.filter((item) =>
     item.status === 'completed' && item.candidates.some((crop) => crop.trackId > 0),
   );
   const selected = sources.flatMap((item) => item.candidates.filter((crop) => ids.includes(crop.id)));
-  const ready = new Set(selected.map((crop) => crop.clipId)).size >= 2;
+  const ready = selected.length >= 2;
 
   function toggle(crop: Candidate) {
     setIds(ids.includes(crop.id) ? ids.filter((id) => id !== crop.id) : [...ids, crop.id]);
@@ -35,8 +36,8 @@ export default function CrossCameraFaceReview({ analyses, initialCandidateId }: 
 
   return (
     <section className="panel intake-panel cross-camera-review">
-      <h2>Cross-camera face enhancement</h2>
-      <p>Analyze a time window in each uploaded clip. Compare the detected tracks and select up to 12 face crops from at least two clips.</p>
+      <h2>Temporal Evidence Fusion (TEF)</h2>
+      <p>Select 2–12 crops of the same person. TEF combines frames only where their visible detail aligns.</p>
       {sources.map((item) => (
         <details key={item.id}>
           <summary title={item.clipName}>
@@ -85,9 +86,16 @@ export default function CrossCameraFaceReview({ analyses, initialCandidateId }: 
       {error && <p role="alert">{error}</p>}
       {result && (
         <figure className="cross-camera-result">
-          <img src={result.imageUrl} alt={result.fused ? 'Multi-camera enhanced crop' : 'Best original face crop'} />
+          {result.fused ? <>
+            <div className="tef-comparison">
+              <img src={result.sources[0].imageUrl} alt="Original anchor crop" />
+              <img src={result.imageUrl} alt="TEF review aid" style={{ clipPath: `inset(0 ${100 - reveal}% 0 0)` }} />
+            </div>
+            <label>Enhanced ↔ Original <input type="range" min="0" max="100" value={reveal}
+              onChange={(event) => setReveal(Number(event.target.value))} /></label>
+          </> : <img src={result.imageUrl} alt="Original anchor crop" />}
           <figcaption>
-            {result.fused ? 'Enhanced review image' : 'Best original crop · insufficient cross-camera alignment'}
+            {result.fused ? 'Enhanced visual aid · original source frames are listed below' : 'Original crop · insufficient alignment for fusion'}
             <ul>{result.sources.map((source) => (
               <li key={source.id}>{sources.find((item) => item.id === source.analysisId)?.clipName} · {source.timeLabel} · Track {source.trackId}</li>
             ))}</ul>

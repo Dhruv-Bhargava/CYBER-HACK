@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import cv2
+import numpy as np
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
@@ -1051,8 +1052,6 @@ def enhance_confirmed_faces(payload: FaceFusionRequest) -> JSONResponse:
         ).fetchall()
     if len(rows) != len(ids):
         raise HTTPException(404, "One or more face crops are unavailable.")
-    if len({row["clip_id"] for row in rows}) < 2:
-        raise HTTPException(400, "Select confirmed face crops from at least two clips.")
     if any(row["track_id"] <= 0 for row in rows):
         raise HTTPException(400, "Use face crops assigned to a detected person track.")
     tracks = {}
@@ -1060,12 +1059,16 @@ def enhance_confirmed_faces(payload: FaceFusionRequest) -> JSONResponse:
         tracks.setdefault(row["clip_id"], set()).add((row["analysis_id"], row["track_id"]))
     if any(len(track_ids) > 1 for track_ids in tracks.values()):
         raise HTTPException(400, "Choose one person track per clip.")
-    crops = [cv2.imread(row["image_path"]) for row in rows]
+    source_bytes = []
+    try:
+        for row in rows:
+            source_bytes.append(Path(row["image_path"]).read_bytes())
+    except OSError as exc:
+        raise HTTPException(409, "One or more source crops could not be opened.") from exc
+    crops = [cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR) for data in source_bytes]
     if any(crop is None for crop in crops):
         raise HTTPException(409, "One or more source crops could not be opened.")
     image, used = enhance(crops)
-    if len({rows[index]["clip_id"] for index in used}) < 2:
-        image, used = crops[0], [0]
     ok, encoded = cv2.imencode(".png", image)
     if not ok:
         raise HTTPException(500, "The review image could not be encoded.")
@@ -1074,6 +1077,13 @@ def enhance_confirmed_faces(payload: FaceFusionRequest) -> JSONResponse:
     with store.connect() as db:
         store.append_audit(db, "faces.enhancement_reviewed", uuid.uuid4().hex, json.dumps({
             "confirmedCandidateIds": ids,
+            "method": "tef-opencv-ecc-v1",
+            "sourceFrames": [
+                {"id": rows[index]["id"], "clipId": rows[index]["clip_id"],
+                 "seconds": rows[index]["frame_seconds"],
+                 "cropSha256": hashlib.sha256(source_bytes[index]).hexdigest()}
+                for index in used
+            ],
             "usedCandidateIds": [candidate["id"] for candidate in accepted],
             "outputSha256": hashlib.sha256(image_bytes).hexdigest(),
         }), now())
