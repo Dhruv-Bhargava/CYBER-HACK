@@ -6,12 +6,15 @@ import numpy as np
 from backend import analysis, forensics
 
 
-def quality(crop, detector, face_geometry=None):
+def quality(crop, detector, face_geometry=None, *, allow_geometry_fallback=False):
     """Local recognition-readiness rubric inspired by FaceQnet."""
     height, width = crop.shape[:2]
     pad = max(8, min(height, width) // 4)
     padded = cv2.copyMakeBorder(crop, pad, pad, pad, pad, cv2.BORDER_REPLICATE)
-    if face_geometry:
+    face = next((row for row in detector(padded) if analysis.usable_face_row(row)
+                 and row[0] <= pad + width / 2 <= row[0] + row[2]
+                 and row[1] <= pad + height / 2 <= row[1] + row[3]), None)
+    if face is None and face_geometry and allow_geometry_fallback:
         landmarks, confidence = face_geometry
         points = np.asarray(landmarks, dtype=np.float32)
         # Stored landmarks are relative to the detected face inside a context crop;
@@ -21,15 +24,27 @@ def quality(crop, detector, face_geometry=None):
         face_x = max(0.0, (width - face_w) / 2)
         face_y = max(0.0, (height - face_h) / 2)
         face = np.r_[pad + face_x, pad + face_y, face_w, face_h, (points + pad).ravel(), confidence]
-    else:
-        face = next((row for row in detector(padded) if analysis.usable_face_row(row)
-                     and row[0] <= pad + width / 2 <= row[0] + row[2]
-                     and row[1] <= pad + height / 2 <= row[1] + row[3]), None)
     if face is None or not analysis.usable_face_row(face):
         return {"score": 0.0, "metrics": None, "flags": ["Face could not be verified in this crop"]}
     yaw = (face[8] - (face[4] + face[6]) / 2) / face[2]
     score, metrics, flags = analysis._occlusion_and_quality(padded, face, crop, float(face[14]), float(yaw))
-    return {"score": score, "metrics": metrics, "flags": flags}
+    # Eye/nose geometry and the detector's occlusion cues help avoid picking a
+    # sharp but turned, clipped, or covered face over a more reviewable view.
+    visibility_penalty = 0.0
+    abs_yaw = abs(float(yaw))
+    if abs_yaw > 0.18:
+        visibility_penalty += min(24.0, (abs_yaw - 0.18) * 90.0)
+    penalties = {
+        "turned face": 10.0,
+        "partial face": 18.0,
+        "possible cap / headgear": 14.0,
+        "possible helmet": 18.0,
+        "possible mask": 8.0,
+    }
+    visibility_penalty += sum(value for flag, value in penalties.items() if flag in flags)
+    metrics["visibilityPenalty"] = round(visibility_penalty, 1)
+    return {"score": max(0.0, round(score - visibility_penalty, 1)), "rawScore": score,
+            "metrics": metrics, "flags": flags}
 
 
 def enhance(crops: list[np.ndarray], scores: list[float], *, preserve_detail=False) -> tuple[np.ndarray, list[int]]:

@@ -47,7 +47,7 @@ export type Candidate = {
   timeLabel: string;
   trackId: number;
   score: number;
-  metrics: { sharpness: number; illumination: number; faceSize: number; pose: number; confidence: number; occlusionFree?: number };
+  metrics: { sharpness: number; illumination: number; faceSize: number; pose: number; confidence: number; resolution?: number; occlusionFree?: number; landmarks?: [number, number][]; landmarkWidth?: number; landmarkHeight?: number };
   flags: string[];
   bbox?: number[];
   reviewStatus: 'unreviewed' | 'selected' | 'rejected';
@@ -81,16 +81,6 @@ export type FaceEnhancement = {
   fallbackReason: string | null;
 };
 
-export type AiIllustration = {
-  imageUrl: string;
-  label: string;
-  sourceCandidateIds: string[];
-  model: string;
-};
-
-export type GeminiHandoff = { opened: boolean; prompt: string; sourceCandidateIds: string[] };
-export type GeminiImportedImage = { imageUrl: string; label: string; sourceCandidateIds: string[]; sourceVerified: false };
-
 export type FaceVisibility = 'visible' | 'covered' | 'unavailable';
 export type FootageObservation = {
   id: string;
@@ -100,6 +90,19 @@ export type FootageObservation = {
   actorId: string;
   recordedAt: string;
   incident: { id: string; kind: string; occurred_at: string } | null;
+};
+
+export type PersonReviewGroup = {
+  id: string;
+  label: string;
+  candidateIds: string[];
+  trackIds: number[];
+  frameCount: number;
+  start: number;
+  end: number;
+  bestCandidateId: string;
+  groupingMethod: string;
+  minimumSFaceSimilarity: number | null;
 };
 
 export type Analysis = {
@@ -135,6 +138,7 @@ export type Analysis = {
     models?: Record<string, string>;
   };
   candidates: Candidate[];
+  persons?: PersonReviewGroup[];
   observations?: FootageObservation[];
 };
 
@@ -404,24 +408,6 @@ function uploadRequest(file: File, cameraId: string, replaceClipId: string, onPr
 }
 
 export const api = {
-  openGeminiHandoff: (candidateIds: string[]) => request<GeminiHandoff>('/gemini-handoff/open', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ candidate_ids: candidateIds, same_person_confirmed: true, gemini_transfer_confirmed: true }),
-  }),
-  startGeminiAutomation: (candidateIds: string[]) => request<{ jobId: string; stage: string; browser: string }>('/gemini-automation/jobs', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ candidate_ids: candidateIds, same_person_confirmed: true, gemini_transfer_confirmed: true }),
-  }),
-  getGeminiAutomation: (jobId: string) => request<{ jobId: string; stage: string; message: string; imageUrl?: string; label?: string }>(`/gemini-automation/jobs/${jobId}`),
-  geminiFramesZipUrl: (candidateIds: string[]) => `/api/gemini-handoff/frames.zip?${new URLSearchParams(candidateIds.map((id) => ['candidate_ids', id])).toString()}`,
-  importGeminiImage: (candidateIds: string[], file: File) => request<GeminiImportedImage>(`/gemini-handoff/image?${new URLSearchParams(candidateIds.map((id) => ['candidate_ids', id])).toString()}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
-  }),
-  generateAiIllustration: (candidateIds: string[]) => request<AiIllustration>('/face-illustration', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ candidate_ids: candidateIds, same_person_confirmed: true, cloud_transfer_confirmed: true }),
-  }),
   enhanceFaces: (candidateIds: string[], singleTrack = false) => request<FaceEnhancement>('/face-enhancement', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -448,7 +434,7 @@ export const api = {
   cameras: () => request<CameraSlot[]>('/cameras'),
   analyses: () => request<Analysis[]>('/analyses'),
   analysis: (id: string) => request<Analysis>(`/analyses/${id}`),
-  recordFootageObservation: (analysisId: string, observation: {time: number; visibility: FaceVisibility; note: string; incidentId: string}) => request<{id: string}>(`/analyses/${analysisId}/observations`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(observation) }),
+  recordFootageObservation: (analysisId: string, observation: {time: number; visibility: FaceVisibility; note: string; incidentId?: string}) => request<{id: string}>(`/analyses/${analysisId}/observations`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(observation) }),
   events: () => request<EventItem[]>('/events'),
   audit: () => request<AuditItem[]>('/audit'),
   auditIntegrity: () => request<AuditIntegrity>('/audit/integrity'),

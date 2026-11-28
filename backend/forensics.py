@@ -1,13 +1,41 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 import cv2
 import numpy as np
+
+_SR_LOCK = Lock()
+_SR_MODEL = None
+_SR_MODEL_PATH = Path(__file__).resolve().parent / "models" / "FSRCNN_x2.pb"
+
+
+def _fsrcnn_upscale(image: np.ndarray) -> np.ndarray | None:
+    """Use the bundled tiny local FSRCNN model when OpenCV contrib is available."""
+    global _SR_MODEL
+    if os.environ.get("DRISHTI_LOCAL_SR", "1").strip().lower() in {"0", "false", "off", "no"}:
+        return None
+    if not _SR_MODEL_PATH.is_file() or not hasattr(cv2, "dnn_superres"):
+        return None
+    with _SR_LOCK:
+        if _SR_MODEL is None:
+            try:
+                model = cv2.dnn_superres.DnnSuperResImpl_create()
+                model.readModel(str(_SR_MODEL_PATH))
+                model.setModel("fsrcnn", 2)
+                _SR_MODEL = model
+            except (cv2.error, AttributeError):
+                return None
+        try:
+            return _SR_MODEL.upsample(image)
+        except cv2.error:
+            return None
 
 DVR_EXPORT_GUIDANCE: list[dict[str, str]] = [
     {
@@ -154,12 +182,19 @@ def enhance_face_crop(face_bgr: np.ndarray, label: bool = True, fused: bool = Fa
     if face_bgr is None or face_bgr.size == 0:
         raise ValueError("Empty face image.")
     h, w = face_bgr.shape[:2]
-    # Uniform scaling preserves facial geometry; independent width/height targets
+    # FSRCNN x2 is a tiny, offline super-resolution pass. Its output is explicitly
+    # labelled review-only; it must never replace or be represented as source evidence.
+    learned_upscale = _fsrcnn_upscale(face_bgr)
+    upscaled = learned_upscale
+    # Uniform resizing preserves geometry; independent width/height targets
     # distort narrow CCTV face crops when one dimension is below 224 px.
     scale = max(2.0, 224.0 / max(h, w))
     target_w = max(1, int(round(w * scale)))
     target_h = max(1, int(round(h * scale)))
-    upscaled = cv2.resize(face_bgr, (target_w, target_h), interpolation=cv2.INTER_CUBIC)
+    if upscaled is None:
+        upscaled = cv2.resize(face_bgr, (target_w, target_h), interpolation=cv2.INTER_CUBIC)
+    elif upscaled.shape[1] != target_w or upscaled.shape[0] != target_h:
+        upscaled = cv2.resize(upscaled, (target_w, target_h), interpolation=cv2.INTER_AREA if upscaled.shape[1] > target_w else cv2.INTER_CUBIC)
     # Conservative denoise and local contrast preserve real edges and skin texture.
     denoised = cv2.bilateralFilter(upscaled, d=5, sigmaColor=16, sigmaSpace=16)
     lab = cv2.cvtColor(denoised, cv2.COLOR_BGR2LAB)
@@ -169,17 +204,20 @@ def enhance_face_crop(face_bgr: np.ndarray, label: bool = True, fused: bool = Fa
     merged = cv2.cvtColor(cv2.merge([l_enh, a_chan, b_chan]), cv2.COLOR_LAB2BGR)
     blurred = cv2.GaussianBlur(merged, (0, 0), sigmaX=1.2)
     sharpened = cv2.addWeighted(merged, 1.14, blurred, -0.14, 0)
-    return label_enhanced_crop(sharpened, fused) if label else sharpened
+    return label_enhanced_crop(sharpened, fused, learned_upscale=learned_upscale is not None) if label else sharpened
 
 
-def label_enhanced_crop(image: np.ndarray, fused: bool) -> np.ndarray:
+def label_enhanced_crop(image: np.ndarray, fused: bool, *, learned_upscale: bool = False) -> np.ndarray:
     height, width = image.shape[:2]
     canvas = np.full((height + 26, max(width, 200), 3), (17, 43, 67), dtype=np.uint8)
     left = (canvas.shape[1] - width) // 2
     canvas[:height, left:left + width] = image
+    label = "MULTI-FRAME - REVIEW ONLY" if fused else (
+        "DRISHTI FSRCNN x2 - REVIEW ONLY" if learned_upscale else "ENHANCED - REVIEW ONLY"
+    )
     cv2.putText(
         canvas,
-        "MULTI-FRAME - REVIEW ONLY" if fused else "ENHANCED - REVIEW ONLY",
+        label,
         (6, height + 17),
         cv2.FONT_HERSHEY_SIMPLEX,
         0.36,

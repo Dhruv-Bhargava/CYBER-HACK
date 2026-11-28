@@ -7,6 +7,7 @@ This file lists the AI model assets shipped by the setup workflow. Review all li
 | `person_detection_mediapipe_2023mar.onnx` | Person/upper-body detector | Apache-2.0 per OpenCV Zoo model directory | SHA-256 pinned in `scripts/download_models.py` |
 | `face_detection_yunet_2023mar.onnx` | Face detector | MIT per the model's upstream license | SHA-256 pinned in `scripts/download_models.py` |
 | `face_recognition_sface_2021dec.onnx` | Local 128-D face embedding extractor | Apache-2.0 per OpenCV Zoo model directory | SHA-256 pinned in `scripts/download_models.py` |
+| `backend/models/FSRCNN_x2.pb` | Local x2 review-image super-resolution | Apache-2.0; full license at `backend/models/FSRCNN_LICENSE.txt` | `366b33f0084c7b3f2bf6724f0a2c77bca94fcec9d7b6d72389d330073b380d5c` |
 
 The earlier Ultralytics YOLO model and dependency have been removed from the runtime. OpenCV HOG remains an offline fallback when the person model has not been downloaded. The OpenCV Zoo person model is designed as a lightweight detector and is not a validated ATM-camera model; collect representative, authorised clips and benchmark before an operational pilot.
 

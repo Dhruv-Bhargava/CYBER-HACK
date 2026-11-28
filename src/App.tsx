@@ -1,6 +1,8 @@
 import LoginHeadline from './LoginHeadline';
 import Logo from './Logo';
 import CrossCameraFaceReview, { TrackFacePicture } from './FaceEnhancement';
+import GeometryResearch from './GeometryResearch';
+import { LocaleProvider, ProductLanguage, useLocale } from './i18n';
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -18,7 +20,7 @@ import {
   LiveEvidenceResponse, LiveEvidenceSubject, LiveIncident, ReportsData, SecurityOverview, StreamDetection, StreamsResponse, WatchlistEntry,
 } from './api';
 
-type Page = 'surveillance' | 'desk' | 'intel' | 'library' | 'search' | 'reports' | 'audit' | 'review' | 'accounts' | 'security';
+type Page = 'surveillance' | 'desk' | 'intel' | 'library' | 'search' | 'reports' | 'audit' | 'review' | 'geometry' | 'accounts' | 'security';
 type Toast = { kind: 'success' | 'error'; message: string } | null;
 type SlotModalTarget = { channelId: string; streamId: string; replaceClipId?: string; mode?: 'file' | 'ipcam' } | null;
 
@@ -31,6 +33,7 @@ const pageCopy: Record<Page, { title: string; subtitle: string }> = {
   reports: { title: 'Reports & analytics', subtitle: 'Forensic metrics, reliability flags, and 4-stream person detection telemetry.' },
   audit: { title: 'Audit trail', subtitle: 'Tamper-evident hash-linked operator actions and surveillance alerts.' },
   review: { title: 'Review face pictures', subtitle: 'Choose a picture to check it against the original video.' },
+  geometry: { title: '3D facial geometry & occlusion research', subtitle: 'Inspect source-linked facial observations, time alignment, and analysis limits.' },
   accounts: { title: 'Access control', subtitle: 'Approve local investigator accounts and revoke access.' },
   security: { title: 'Security center', subtitle: 'Database health, SHA-256 sweeps, AES-256-GCM backups, and manifest seal verification.' },
 };
@@ -39,7 +42,10 @@ function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [setupRequired, setSetupRequired] = useState(false);
   const [authLoading, setAuthLoading] = useState(true);
-  const [loginLanguage, setLoginLanguage] = useState<'hi' | 'en' | 'hinglish'>(() => (localStorage.getItem('drishti-login-language') as 'hi' | 'en' | 'hinglish') || 'en');
+  const [loginLanguage, setLoginLanguage] = useState<ProductLanguage>(() => {
+    const saved = localStorage.getItem('drishti-login-language');
+    return saved === 'hi' || saved === 'hinglish' || saved === 'en' ? saved : 'en';
+  });
   useEffect(() => {
     let alive = true;
     void api.authBootstrap().then(async (bootstrap) => {
@@ -67,10 +73,11 @@ function App() {
   };
   if (authLoading) return <div className="auth-loading"><Logo /><strong>DRISHTI</strong><span>Checking local access…</span></div>;
   if (!user) return <AuthPortal setupRequired={setupRequired} language={loginLanguage} onLanguageChange={(language) => { setLoginLanguage(language); localStorage.setItem('drishti-login-language', language); }} onAuthenticated={(account) => { setSetupRequired(false); setUser(account); }} />;
-  return <Workspace user={user} onSignOut={signOut} />;
+  return <LocaleProvider language={loginLanguage} onLanguageChange={(language) => { setLoginLanguage(language); localStorage.setItem('drishti-login-language', language); }}><Workspace user={user} onSignOut={signOut} /></LocaleProvider>;
 }
 
 function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promise<void> }) {
+  const { language, setLanguage, t } = useLocale();
   const [page, setPage] = useState<Page>('desk');
   const [clips, setClips] = useState<Clip[]>([]);
   const [cameras, setCameras] = useState<CameraSlot[]>([]);
@@ -85,6 +92,7 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
   const [selectedAnalysisId, setSelectedAnalysisId] = useState('');
   const [selectedCandidateId, setSelectedCandidateId] = useState('');
   const [toast, setToast] = useState<Toast>(null);
+  const [clipUpload, setClipUpload] = useState<{ filename: string; percent: number } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [smallNavOpen, setSmallNavOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -170,14 +178,17 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
       setToast({ kind: 'error', message: 'This clip is larger than 20 GB. Export a shorter transaction window and retry.' });
       return;
     }
+    setClipUpload({ filename: file.name, percent: 0 });
+    setToast({ kind: 'success', message: `Uploading ${file.name}… keep this page open while the local video check finishes.` });
     try {
-      const clip = await api.upload(file, uploadCameraId, replaceClipId);
+      const clip = await api.upload(file, uploadCameraId, replaceClipId, (percent) => setClipUpload({ filename: file.name, percent }));
+      setClips((current) => [clip, ...current.filter((item) => item.id !== clip.id && item.id !== replaceClipId)]);
       setToast({ kind: 'success', message: replaceClipId ? `Replaced ${uploadCameraId} footage with ${clip.filename}.` : `${clip.filename} added to ${uploadCameraId}.` });
       setReplaceClipId('');
       await refresh();
     } catch (error) {
       setToast({ kind: 'error', message: error instanceof Error ? error.message : 'Upload failed.' });
-    }
+    } finally { setClipUpload(null); }
   };
 
   const deleteSlotClip = async (clip: Clip) => {
@@ -199,7 +210,7 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
       <NavItem active={page === 'library'} label="Saved videos" icon={<Camera size={15} />} onClick={() => { setPage('library'); setSmallNavOpen(false); }} />
       <NavItem active={page === 'search'} label="Face search" icon={<ScanFace size={15} />} onClick={() => openSearch()} />
       <details className="more-nav">
-        <summary>More tools <ChevronDown size={14} /></summary>
+        <summary>{t('More tools')} <ChevronDown size={14} /></summary>
         <div className="more-nav-list" onClick={(event) => {
           if ((event.target as HTMLElement).closest('button')) event.currentTarget.closest('details')?.removeAttribute('open');
         }}>
@@ -207,6 +218,7 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
           <NavItem active={page === 'intel'} label="Case history" icon={<ShieldAlert size={15} />} onClick={() => { setPage('intel'); setSmallNavOpen(false); }} />
           <NavItem active={page === 'reports'} label="Reports" icon={<BarChart3 size={15} />} onClick={() => { setPage('reports'); setSmallNavOpen(false); }} />
           <NavItem active={page === 'audit'} label="Activity log" icon={<FileClock size={15} />} onClick={() => { setPage('audit'); setSmallNavOpen(false); }} />
+          <NavItem active={page === 'geometry'} label="Geometry & occlusion" icon={<Eye size={15} />} onClick={() => { setPage('geometry'); setSmallNavOpen(false); }} />
           {user.role === 'administrator' && <NavItem active={page === 'accounts'} label="Manage accounts" icon={<UsersRound size={15} />} onClick={() => { setPage('accounts'); setSmallNavOpen(false); }} />}
           {user.role === 'administrator' && <NavItem active={page === 'security'} label="Security" icon={<ShieldCheck size={15} />} onClick={() => { setPage('security'); setSmallNavOpen(false); }} />}
           <a href="/security-portal" target="_blank" rel="noopener noreferrer">Security portal</a>
@@ -217,20 +229,21 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
 
   return (
     <div className="app-shell">
-      <input id="clip-file-upload" name="clip_file" aria-label="Upload CCTV video clip" ref={fileInput} className="sr-only" type="file" accept="video/*,.mpeg,.mpg,.dav,.h264,.264,.ts,.m4v,.asf,.vob" onChange={handleUpload} />
+      <input id="clip-file-upload" name="clip_file" aria-hidden="true" tabIndex={-1} ref={fileInput} className="sr-only" type="file" accept="video/*,.mpeg,.mpg,.dav,.h264,.264,.ts,.m4v,.asf,.vob" onChange={handleUpload} />
+      {clipUpload && <div className="clip-upload-status" role="status"><strong>{clipUpload.percent < 100 ? `Uploading ${clipUpload.filename} · ${clipUpload.percent}%` : `Preparing ${clipUpload.filename} · checking video`}</strong><progress max={100} value={clipUpload.percent} /><span>The clip appears in the list when local video validation is complete. Keep this page open.</span></div>}
 
       <header className="top-nav-shell">
         <div className="top-nav-inner">
           <div className="top-utility-row">
             <div className="brand-lockup">
               <button className="icon-button menu-toggle" aria-label="Open navigation" onClick={() => setSmallNavOpen(true)}><Menu size={20} /></button>
-              <Logo tone="light" />
-              <div><strong>Drishti</strong><span>ATM video review</span></div>
+<Logo tone="light" />
+              <div><strong>{t('Drishti')}</strong><span>{t('ATM video review')}</span></div>
             </div>
 
             <div className="top-utility-right">
-              <div className="local-status"><span className={`status-orb ${health ? 'status-ready' : 'status-loading'}`} /><span>{health ? 'OFFLINE / LOCAL' : 'CONNECTING'}</span></div>
-              <label className="language-switch"><span>Language</span><select aria-label="Language" defaultValue="en" onChange={(event) => { if (event.target.value === 'hi') window.location.assign('/guide'); }}><option value="en">English · Advanced tools</option><option value="hi">हिन्दी / Hinglish · Simple guide</option></select></label>
+              <div className="local-status"><span className={`status-orb ${health ? 'status-ready' : 'status-loading'}`} /><span>{health ? t('OFFLINE / LOCAL') : t('CONNECTING')}</span></div>
+              <label className="language-switch"><span>{t('Language')}</span><select aria-label={t('Language')} value={language} onChange={(event) => setLanguage(event.target.value as ProductLanguage)}><option value="hi">हिन्दी</option><option value="en">English</option><option value="hinglish">Hinglish</option></select></label>
               <div className="profile-pill">
                 <div className="profile-avatar">{user.displayName.slice(0, 2).toUpperCase()}</div>
                 <div className="profile-copy"><strong>{user.displayName}</strong><span>{user.role === 'administrator' ? 'Administrator' : 'Investigator'}</span></div>
@@ -258,7 +271,7 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
       <main className="main-column">
         <div className="page-wrap">
           <div className="page-heading">
-            <div><h1>{pageMeta.title}</h1><p>{pageMeta.subtitle}</p></div>
+            <div><h1>{t(pageMeta.title)}</h1><p>{t(pageMeta.subtitle)}</p></div>
             <div className="page-actions">
 
               <button className="button button-outline button-compact" onClick={() => void refresh(false)} disabled={refreshing}>
@@ -310,6 +323,7 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
             />
           )}
           {page === 'review' && <Review analysisId={selectedAnalysisId} analysisSummary={selectedAnalysis} canAnchor={user.role === 'administrator'} onOpenSearch={openSearch} onToast={setToast} onRefresh={refresh} />}
+          {page === 'geometry' && <GeometryResearch analyses={analyses} analysisId={selectedAnalysisId} onSelect={setSelectedAnalysisId} />}
           {page === 'search' && <SearchWorkspace analyses={analyses} candidateId={selectedCandidateId} onCandidateChange={setSelectedCandidateId} onReview={openReview} />}
           {page === 'reports' && <Reports data={reportData} analyses={analyses} events={events} />}
           {page === 'audit' && <Audit items={audit} events={events} integrity={auditIntegrity} />}
@@ -973,7 +987,7 @@ function CaseIntel({ watchlist, onReview, onOpenSurveillance, onRefresh, onToast
         notes: dossier.notes,
       });
       setDossier(saved);
-      onToast({ kind: 'success', message: 'Case Dossier saved. Stamped onto BSA Sec 63 Certs & PDF Evidence Bundles.' });
+      onToast({ kind: 'success', message: 'Case dossier saved for the forensic evidence sheet.' });
       onRefresh();
     } catch (err) {
       onToast({ kind: 'error', message: err instanceof Error ? err.message : 'Could not save dossier.' });
@@ -1026,14 +1040,14 @@ function CaseIntel({ watchlist, onReview, onOpenSurveillance, onRefresh, onToast
                 ))}
               </div>
             ) : (
-              <EmptyLine icon={<ShieldAlert size={18} />} title="No suspects armed on live watchlist" detail="Open Evidence Review on any candidate and click 'Arm Live Watchlist' to alert across all cameras." />
+              <EmptyLine icon={<ShieldAlert size={18} />} title="No suspects armed on live watchlist" detail="No candidates are currently registered for live watchlist comparison." />
             )}
           </section>
 
           <section className="panel telemetry-panel">
             <SectionTitle
               title="1930 NCRP / FIR &amp; Bank Fraud Dossier"
-              detail="Metadata stamped into BSA Sec. 63 Certificates, PDF Sheets &amp; Case Bundles (never stores card/PIN)"
+              detail="Case details appear on the forensic evidence sheet. Card and PIN values are never stored."
             />
             {dossier && (
               <form onSubmit={(e) => void saveDossier(e)}>
@@ -1167,12 +1181,12 @@ function AuthPortal({ setupRequired, language, onLanguageChange, onAuthenticated
     finally { setBusy(false); }
   };
 
-  return <main className="auth-screen split-login">
+return <main className="auth-screen split-login">
     <div className="split-login-brand">
       <div className="split-login-story">
         <Logo variant="full" tone="dark" entrance />
         <LoginHeadline />
-        <p>ATM footage dekhein aur apni jaanch ki details record karein.</p>
+        <p>{language === 'hi' ? 'एटीएम वीडियो देखें और अपनी जाँच का विवरण दर्ज करें।' : language === 'en' ? 'Review ATM footage and record your investigation details.' : 'ATM footage dekhein aur apni jaanch ki details record karein.'}</p>
       </div>
     </div>
     <section className="auth-panel">
@@ -1191,7 +1205,7 @@ function AuthPortal({ setupRequired, language, onLanguageChange, onAuthenticated
           <button className="button button-primary auth-submit" type="submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={17} /> : <LockKeyhole size={16} />}{mode === 'signup' ? (setupRequired ? copy.setupSubmit : copy.requestSubmit) : copy.submit}<ArrowRight size={16} /></button>
         </form>
         <div className="auth-switch">{mode === 'login' ? <button onClick={() => { setMode('signup'); setError(''); setNotice(''); }}>{copy.request}</button> : <button onClick={() => { setMode('login'); setError(''); setNotice(''); }}>{copy.returnToLogin}</button>}</div>
-        <div className="auth-local-footer"><span><span className="live-dot" /> {copy.foot}</span><span>{language === 'hinglish' ? 'Yeh Rajasthan Police ka official system nahi hai.' : 'Not an official Rajasthan Police system'}</span></div>
+<div className="auth-local-footer"><span><span className="live-dot" /> {copy.foot}</span><span>{language === 'hi' ? 'राजस्थान पुलिस की आधिकारिक प्रणाली नहीं' : language === 'hinglish' ? 'Yeh Rajasthan Police ka official system nahi hai.' : 'Not an official Rajasthan Police system'}</span></div>
       </div>
     </section>
   </main>;
@@ -1312,7 +1326,6 @@ function SecurityCenter({ onToast }: { onToast: (toast: Toast) => void }) {
         action={<a className="button button-outline button-compact" href="/api/security/compliance-report.json" download><Download size={14} /> Compliance JSON</a>}
       />
       <div className="compliance-pills">
-        <span className="compliance-pill"><BadgeCheck size={14} /> BSA Sec. 63 Cert Export</span>
         <span className="compliance-pill"><ShieldCheck size={14} /> DPDP Bystander Redaction</span>
         <span className="compliance-pill"><LockKeyhole size={14} /> 127.0.0.1 Zero-Cloud Boundary</span>
         <span className="compliance-pill"><Fingerprint size={14} /> Dual SHA-256 + HMAC-SHA256</span>
@@ -1355,15 +1368,18 @@ function AccessControl({ currentUser, onToast }: { currentUser: AuthUser; onToas
 }
 
 function NavItem({ active, label, icon, count, onClick }: { active: boolean; label: string; icon: React.ReactNode; count?: number; onClick: () => void }) {
-  return <button className={`nav-item ${active ? 'nav-active' : ''}`} onClick={onClick}>{icon}<span>{label}</span>{count !== undefined && <small>{count}</small>}</button>;
+  const { t } = useLocale();
+  return <button className={`nav-item ${active ? 'nav-active' : ''}`} onClick={onClick}>{icon}<span>{t(label)}</span>{count !== undefined && <small>{count}</small>}</button>;
 }
 
 function Stat({ label, value, detail, icon, tone = 'navy' }: { label: string; value: string | number; detail: string; icon: React.ReactNode; tone?: 'navy' | 'amber' | 'teal' | 'red' }) {
-  return <div className="stat-block"><div className={`stat-icon stat-${tone}`}>{icon}</div><div className="stat-text"><span>{label}</span><strong>{value}</strong><small>{detail}</small></div></div>;
+  const { t } = useLocale();
+  return <div className="stat-block"><div className={`stat-icon stat-${tone}`}>{icon}</div><div className="stat-text"><span>{t(label)}</span><strong>{value}</strong><small>{t(detail)}</small></div></div>;
 }
 
 function SectionTitle({ title, detail, action }: { title: string; detail?: string; action?: React.ReactNode }) {
-  return <div className="section-title"><div><h2>{title}</h2>{detail && <p>{detail}</p>}</div>{action}</div>;
+  const { t } = useLocale();
+  return <div className="section-title"><div><h2>{t(title)}</h2>{detail && <p>{t(detail)}</p>}</div>{action}</div>;
 }
 
 const DEFAULT_JOURNAL_CSV = `timestamp,txn_ref,atm_id,status
@@ -1375,6 +1391,7 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
   events: EventItem[]; onAddOrChange: (cameraId: string, replaceClipId?: string) => void;
   onDeleteClip: (clip: Clip) => void; onReview: (id: string) => void; onRefresh: () => Promise<void>; onToast: (toast: Toast) => void;
 }) {
+  const { t } = useLocale();
   const [clipId, setClipId] = useState('');
   const [mode, setMode] = useState<'clip' | 'absolute'>('clip');
   const [time, setTime] = useState('');
@@ -1388,6 +1405,7 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
   const [journalCsv, setJournalCsv] = useState(DEFAULT_JOURNAL_CSV);
   const [journalRows, setJournalRows] = useState<JournalRow[]>([]);
   const [journalBusy, setJournalBusy] = useState(false);
+  const journalFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { if (!clips.some((clip) => clip.id === clipId)) setClipId(clips[0]?.id || ''); }, [clips, clipId]);
 
@@ -1471,38 +1489,39 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
             title="Scan a video"
             action={
               <button type="button" className="button button-compact demo-cta" onClick={() => void loadDemo()} disabled={demoBusy}>
-                {demoBusy ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />} Use sample video
+                {demoBusy ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />} {t('Use sample video')}
               </button>
             }
           />
           <form className="intake-form" onSubmit={createCase}>
             <div className="form-row between-row">
-              <label className="field-label" htmlFor="clip-select">CCTV video</label>
+              <label className="field-label" htmlFor="clip-select">{t('CCTV video')}</label>
               <button type="button" className="text-button" onClick={() => {
                 const free = cameras.find((camera) => !camera.clips.length);
                 onAddOrChange(free?.id ?? 'ATM-01');
-              }}><Upload size={14} /> Add video</button>
+              }}><Upload size={14} /> {t('Add video')}</button>
             </div>
             <div className="select-wrap"><FileVideo2 size={17} /><select id="clip-select" name="clip_id" value={clipId} onChange={(event) => setClipId(event.target.value)} disabled={!clips.length}>
-              {clips.length ? clips.map((clip) => <option key={clip.id} value={clip.id}>{clip.cameraId} · {clip.filename}</option>) : <option value="">No clips uploaded</option>}
+              {clips.length ? clips.map((clip) => <option key={clip.id} value={clip.id}>{clip.cameraId} · {clip.filename}</option>) : <option value="">{t('No clips uploaded')}</option>}
             </select><ChevronDown size={16} /></div>
-            <label className="field-label" htmlFor={mode === 'clip' ? 'transaction-time-text' : 'transaction-time'}>{mode === 'clip' ? 'Time in the video' : 'Time on the bank record'}</label>
+            <label className="field-label" htmlFor={mode === 'clip' ? 'transaction-time-text' : 'transaction-time'}>{t(mode === 'clip' ? 'Time in the video' : 'Time on the bank record')}</label>
             {mode === 'clip' ? <div className="time-entry"><Clock3 size={17} /><input id="transaction-time-text" name="transaction_time" type="text" inputMode="numeric" pattern="\d{2,3}:\d{2}:\d{2}" placeholder="HH:MM:SS" value={time} onChange={(event) => setTime(event.target.value)} required /><span>HH:MM:SS</span></div> : <div className="time-entry"><Clock3 size={17} /><input id="transaction-time" name="transaction_time" type="datetime-local" value={time} onChange={(event) => setTime(event.target.value)} required /></div>}
-            {mode === 'absolute' && <label className="field-group" htmlFor="clip-start-time"><span className="field-label">CCTV clip start timestamp</span><input id="clip-start-time" name="clip_start_time" type="datetime-local" value={clipStart} onChange={(event) => setClipStart(event.target.value)} required /></label>}
+            {mode === 'absolute' && <label className="field-group" htmlFor="clip-start-time"><span className="field-label">{t('CCTV clip start timestamp')}</span><input id="clip-start-time" name="clip_start_time" type="datetime-local" value={clipStart} onChange={(event) => setClipStart(event.target.value)} required /></label>}
+            {mode === 'absolute' && <p className="time-sync-hint">{t('Use the same clock and timezone for both timestamps. Example: clip starts 2:00 PM, incident is 4:00 PM → scan at 02:00:00 in the clip.')}</p>}
 
             <details className="desk-scan-options">
-              <summary>Scan options</summary>
+              <summary>{t('Scan options')}</summary>
               <div className="simple-desk-options">
               <div className="segmented-control" aria-label="Time format">
-                <button type="button" className={mode === 'clip' ? 'segment-active' : ''} onClick={() => { if (mode !== 'clip') { setMode('clip'); setTime(''); } }}>Video time</button>
-                <button type="button" className={mode === 'absolute' ? 'segment-active' : ''} onClick={() => { if (mode !== 'absolute') { setMode('absolute'); setTime(''); } }}>Bank time</button>
+                <button type="button" className={mode === 'clip' ? 'segment-active' : ''} onClick={() => { if (mode !== 'clip') { setMode('clip'); setTime(''); } }}>{t('Video time')}</button>
+                <button type="button" className={mode === 'absolute' ? 'segment-active' : ''} onClick={() => { if (mode !== 'absolute') { setMode('absolute'); setTime(''); } }}>{t('Bank time')}</button>
               </div>
-              <label className="field-group" htmlFor="desk-scan-mode"><span className="field-label">Scan mode</span><select id="desk-scan-mode" value={quickScan ? 'quick' : 'detailed'} onChange={(event) => setQuickScan(event.target.value === 'quick')}><option value="quick">Quick scan</option><option value="detailed">Detailed scan</option></select></label>
+              <label className="field-group" htmlFor="desk-scan-mode"><span className="field-label">{t('Scan mode')}</span><select id="desk-scan-mode" value={quickScan ? 'quick' : 'detailed'} onChange={(event) => setQuickScan(event.target.value === 'quick')}><option value="quick">{t('Quick scan')}</option><option value="detailed">{t('Detailed scan')}</option></select></label>
             <div className="form-grid-two">
-              <label className="field-group" htmlFor="case-ref"><span className="field-label">Case / FIR Ref <i>optional</i></span><input id="case-ref" name="case_ref" type="text" maxLength={40} placeholder="e.g. FIR-JPR-2026-0412" value={caseRef} onChange={(event) => setCaseRef(event.target.value)} /></label>
-              <label className="field-group" htmlFor="window-seconds"><span className="field-label">Search window</span><select id="window-seconds" name="window_seconds" value={windowSeconds} onChange={(event) => setWindowSeconds(Number(event.target.value))}><option value={15}>±15 seconds</option><option value={30}>±30 seconds</option><option value={60}>±60 seconds</option><option value={120}>±2 minutes</option><option value={300}>±5 minutes</option></select></label>
+              <label className="field-group" htmlFor="case-ref"><span className="field-label">{t('Case / FIR Ref')} <i>{t('optional')}</i></span><input id="case-ref" name="case_ref" type="text" maxLength={40} placeholder="e.g. FIR-JPR-2026-0412" value={caseRef} onChange={(event) => setCaseRef(event.target.value)} /></label>
+              <label className="field-group" htmlFor="window-seconds"><span className="field-label">{t('Search window')}</span><select id="window-seconds" name="window_seconds" value={windowSeconds} onChange={(event) => setWindowSeconds(Number(event.target.value))}><option value={15}>±15 {t('seconds')}</option><option value={30}>±30 {t('seconds')}</option><option value={60}>±60 {t('seconds')}</option><option value={120}>±2 {t('minutes')}</option><option value={300}>±5 {t('minutes')}</option></select></label>
             </div>
-            <label className="field-group" htmlFor="txn-ref"><span className="field-label">Bank Transaction Ref / RRN <i>optional</i></span><input id="txn-ref" name="transaction_ref" type="text" maxLength={40} placeholder="e.g. TXN-RJP-8841" value={reference} onChange={(event) => setReference(event.target.value)} /></label>
+            <label className="field-group" htmlFor="txn-ref"><span className="field-label">{t('Bank Transaction Ref / RRN')} <i>{t('optional')}</i></span><input id="txn-ref" name="transaction_ref" type="text" maxLength={40} placeholder="e.g. TXN-RJP-8841" value={reference} onChange={(event) => setReference(event.target.value)} /></label>
               </div>
             </details>
             <p className="desk-scan-note">{quickScan ? 'Quick scan' : 'Detailed scan'} · checks {windowSeconds} seconds before and after this time.</p>
@@ -1523,7 +1542,7 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
         </section>
       </div>
       <details className="desk-disclosure">
-        <summary><Camera size={16} /> Manage camera slots</summary>
+              <summary><Camera size={16} /> {t('Manage camera slots')}</summary>
         <section className="panel camera-panel">
           <SectionTitle title="Four ATM evidence channels" detail="Add footage / IP Webcam, change clips, or delete per slot" action={<span className="recorded-chip"><span /> {clips.length} CLIPS</span>} />
           <CameraWall cameras={cameras} onAddOrChange={onAddOrChange} onDeleteClip={onDeleteClip} compact />
@@ -1531,11 +1550,11 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
         </section>
       </details>
       <details className="desk-disclosure">
-        <summary><ScanFace size={16} /> Combine photos from different scans</summary>
+        <summary><ScanFace size={16} /> {t('Combine photos from different scans')}</summary>
         <CrossCameraFaceReview analyses={analyses} />
       </details>
       <details className="desk-disclosure">
-        <summary><FileSpreadsheet size={16} /> Match a bank transactions file</summary>
+        <summary><FileSpreadsheet size={16} /> {t('Match a bank transactions file')}</summary>
       <section className="panel journal-panel">
         <SectionTitle
           title="ATM Transaction Journal (EJ / Bank CSV) Matcher"
@@ -1544,16 +1563,29 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
         />
         <div className="journal-grid">
           <div className="intake-form">
-            <label className="field-group" htmlFor="journal-clip-start"><span className="field-label">Clip start timestamp (for journal alignment)</span><input id="journal-clip-start" name="journal_clip_start" type="datetime-local" value={clipStart} onChange={(e) => setClipStart(e.target.value)} /></label>
-            <label className="field-group" htmlFor="journal-csv"><span className="field-label">Transaction Journal CSV</span>
+            <label className="field-group" htmlFor="journal-clip-start"><span className="field-label">{t('Clip start timestamp (for journal alignment)')}</span><input id="journal-clip-start" name="journal_clip_start" type="datetime-local" value={clipStart} onChange={(e) => setClipStart(e.target.value)} /></label>
+            <input ref={journalFileRef} className="sr-only" type="file" accept=".txt,.log,.csv,text/plain,text/csv" aria-label="Upload ATM EJ or bank transaction journal" onChange={async (event) => {
+              const input = event.currentTarget;
+              const file = input.files?.[0];
+              if (!file) return;
+              if (file.size > 5_000_000) { onToast({ kind: 'error', message: 'Journal file is larger than 5 MB.' }); input.value = ''; return; }
+              try { setJournalCsv(await file.text()); setJournalRows([]); onToast({ kind: 'success', message: `${file.name} loaded locally. Check the clip start time, then preview matches.` }); }
+              catch { onToast({ kind: 'error', message: 'Could not read this local journal file.' }); }
+              input.value = '';
+            }} />
+            <div className="form-row journal-file-actions">
+              <button type="button" className="button button-outline button-compact" onClick={() => journalFileRef.current?.click()}><Upload size={14} /> {t('Upload EJ / CSV')}</button>
+              <a className="text-button" href="/api/journal/sample.txt" download><Download size={14} /> {t('Synthetic EJ sample')}</a>
+            </div>
+            <label className="field-group" htmlFor="journal-csv"><span className="field-label">{t('Transaction Journal CSV')}</span>
               <textarea id="journal-csv" name="journal_csv" className="journal-textarea" value={journalCsv} onChange={(e) => setJournalCsv(e.target.value)} />
             </label>
             <div className="form-row">
               <button type="button" className="button button-outline button-compact" disabled={journalBusy || !clips.length} onClick={() => void matchJournal(false)}>
-                <FileSearch size={15} /> Preview Matches
+                <FileSearch size={15} /> {t('Preview Matches')}
               </button>
               <button type="button" className="button button-primary button-compact" disabled={journalBusy || !clips.length} onClick={() => void matchJournal(true)}>
-                {journalBusy ? <LoaderCircle size={15} className="spin" /> : <ScanFace size={15} />} Auto-Queue Disputed
+                {journalBusy ? <LoaderCircle size={15} className="spin" /> : <ScanFace size={15} />} {t('Auto-Queue Disputed')}
               </button>
             </div>
           </div>
@@ -1653,12 +1685,14 @@ function CameraWall({ cameras, onAddOrChange, onDeleteClip, compact = false }: {
 }
 
 function EmptyLine({ icon, title, detail }: { icon: React.ReactNode; title: string; detail: string }) {
-  return <div className="empty-line"><span>{icon}</span><div><strong>{title}</strong><p>{detail}</p></div></div>;
+  const { t } = useLocale();
+  return <div className="empty-line"><span>{icon}</span><div><strong>{t(title)}</strong><p>{t(detail)}</p></div></div>;
 }
 
 function StatusBadge({ status }: { status: string }) {
+  const { t } = useLocale();
   const labels: Record<string, string> = { running: 'Processing', completed: 'Ready for review', failed: 'Needs attention', queued: 'Queued' };
-  return <span className={`status-badge badge-${status}`}><i />{labels[status] || status}</span>;
+  return <span className={`status-badge badge-${status}`}><i />{t(labels[status] || status)}</span>;
 }
 
 function Library({ clips, cameras, onAddOrChange, onDelete }: {
@@ -1713,8 +1747,11 @@ function Library({ clips, cameras, onAddOrChange, onDelete }: {
 function Review({ analysisId, analysisSummary, canAnchor, onOpenSearch, onToast, onRefresh }: {
   analysisId: string; analysisSummary?: Analysis; canAnchor: boolean; onOpenSearch: (candidateId: string) => void; onToast: (toast: Toast) => void; onRefresh: () => void;
 }) {
+  const { t } = useLocale();
   const [record, setRecord] = useState<Analysis | null>(null);
   const [selectedId, setSelectedId] = useState('');
+  const [personFilter, setPersonFilter] = useState('all');
+  const [candidatePage, setCandidatePage] = useState(0);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [anchoring, setAnchoring] = useState(false);
@@ -1722,16 +1759,11 @@ function Review({ analysisId, analysisSummary, canAnchor, onOpenSearch, onToast,
   const [showFilters, setShowFilters] = useState(false);
   const [brightness, setBrightness] = useState(100);
   const [contrast, setContrast] = useState(100);
-  const [suspectLabel, setSuspectLabel] = useState('Suspect-01');
-  const [arming, setArming] = useState(false);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const characteristicsRef = useRef<HTMLElement>(null);
   const [observationTime, setObservationTime] = useState('');
   const [visibility, setVisibility] = useState<FaceVisibility>('unavailable');
   const [observationNote, setObservationNote] = useState('');
-  const [incidentId, setIncidentId] = useState('');
-  const [relatedIncidents, setRelatedIncidents] = useState<LiveIncident[]>([]);
   const [savingObservation, setSavingObservation] = useState(false);
 
   const load = useCallback(async () => {
@@ -1743,13 +1775,14 @@ function Review({ analysisId, analysisSummary, canAnchor, onOpenSearch, onToast,
   useEffect(() => {
     setRecord(null);
     setSelectedId('');
+    setPersonFilter('all');
+    setCandidatePage(0);
     setShowEnhanced(false);
     setBrightness(100);
     setContrast(100);
     setObservationTime('');
     setVisibility('unavailable');
     setObservationNote('');
-    setIncidentId('');
     void load();
   }, [analysisId, load]);
 
@@ -1759,24 +1792,24 @@ function Review({ analysisId, analysisSummary, canAnchor, onOpenSearch, onToast,
     return () => window.clearInterval(timer);
   }, [analysisId, record?.status, load]);
 
-  useEffect(() => {
-    let active = true;
-    setRelatedIncidents([]);
-    const channel = record?.cameraId?.replace(/^ATM-/, '');
-    if (channel && record?.status === 'completed') {
-      void api.liveIncidents().then((items) => {
-        if (active) setRelatedIncidents(items.filter((item) => item.cameraId.replace(/^CAM-/, '') === channel));
-      }).catch(() => {});
-    }
-    return () => { active = false; };
-  }, [analysisId, record?.cameraId, record?.status]);
-
-  const selected = record?.candidates.find((candidate) => candidate.id === selectedId) || record?.candidates[0];
-  const trackFrames = selected && selected.trackId > 0 ? record?.candidates.filter(
+  const bestCandidate = record?.candidates.reduce<Candidate | undefined>(
+    (best, candidate) => (!best || candidate.score > best.score ? candidate : best),
+    undefined,
+  );
+  const selected = record?.candidates.find((candidate) => candidate.id === selectedId) || bestCandidate;
+  const selectedPerson = selected ? record?.persons?.find((person) => person.candidateIds.includes(selected.id)) : undefined;
+  const trackFrames = selected && selectedPerson ? record?.candidates.filter(
+    (candidate) => selectedPerson.candidateIds.includes(candidate.id) && candidate.reviewStatus !== 'rejected',
+  ) ?? [] : selected && selected.trackId > 0 ? record?.candidates.filter(
     (candidate) => candidate.trackId === selected.trackId && candidate.reviewStatus !== 'rejected',
   ) ?? [] : [];
   const markedTrackFrames = trackFrames.filter((candidate) => candidate.reviewStatus === 'selected');
   const pictureFrames = markedTrackFrames.length ? markedTrackFrames : trackFrames;
+  const filteredCandidates = record?.candidates.filter((candidate) => personFilter === 'all' ||
+    record.persons?.find((person) => person.id === personFilter)?.candidateIds.includes(candidate.id)) ?? [];
+  const bestFirstCandidates = [...filteredCandidates].sort((a, b) => b.score - a.score || a.time - b.time);
+  const candidatePageSize = 48;
+  const visibleCandidates = bestFirstCandidates.slice(candidatePage * candidatePageSize, (candidatePage + 1) * candidatePageSize);
   useEffect(() => { if (selected) setNote(selected.note || ''); }, [selected?.id]);
 
   const mark = async (status: Candidate['reviewStatus']) => {
@@ -1785,20 +1818,6 @@ function Review({ analysisId, analysisSummary, canAnchor, onOpenSearch, onToast,
     try { await api.review(selected.id, status, note); await load(); onRefresh(); onToast({ kind: 'success', message: `Candidate marked ${status}. Review action recorded.` }); }
     catch (error) { onToast({ kind: 'error', message: error instanceof Error ? error.message : 'Could not save review.' }); }
     finally { setBusy(false); }
-  };
-
-  const armWatchlist = async () => {
-    if (!selected || !suspectLabel.trim()) return;
-    setArming(true);
-    try {
-      await api.addToWatchlist(selected.id, suspectLabel.trim(), record?.caseRef || '');
-      onRefresh();
-      onToast({ kind: 'success', message: `Armed '${suspectLabel.trim()}' on live 4-camera & IP Webcam SFace watchlist!` });
-    } catch (err) {
-      onToast({ kind: 'error', message: err instanceof Error ? err.message : 'Could not arm watchlist.' });
-    } finally {
-      setArming(false);
-    }
   };
 
   const inspectSourceAt = (seconds: number) => {
@@ -1813,9 +1832,8 @@ function Review({ analysisId, analysisSummary, canAnchor, onOpenSearch, onToast,
     if (!observationTime.trim()) return;
     setSavingObservation(true);
     try {
-      await api.recordFootageObservation(analysisId, { time: Number(observationTime), visibility, note: observationNote.trim(), incidentId: incidentId.trim() });
+      await api.recordFootageObservation(analysisId, { time: Number(observationTime), visibility, note: observationNote.trim() });
       setObservationNote('');
-      setIncidentId('');
       await load();
       onRefresh();
       onToast({ kind: 'success', message: 'Footage observation saved to the case and audit log.' });
@@ -1846,20 +1864,14 @@ function Review({ analysisId, analysisSummary, canAnchor, onOpenSearch, onToast,
   if (!analysisId) return <section className="panel no-analysis"><ScanFace size={32} /><h2>Select an investigation</h2><p>Choose a completed investigation from Case desk to review the extracted candidates.</p></section>;
   const active = record || analysisSummary;
   const alerts = record?.result?.alerts || [];
-  const bestCandidate = record?.candidates.reduce<Candidate | undefined>(
-    (best, candidate) => (!best || candidate.score > best.score ? candidate : best),
-    undefined,
-  );
-  const assessmentTime = bestCandidate?.time ?? record?.result?.windowStart ?? 0;
   const missingFaces = record?.result?.personWithoutFaceSamples;
-  const visibilityLabels: Record<FaceVisibility, string> = { visible: 'Face visible', covered: 'Face visibly covered', unavailable: 'Face unavailable for review' };
+  const visibilityLabels: Record<FaceVisibility, string> = { visible: t('Face visible'), covered: t('Face visibly covered'), unavailable: t('Face unavailable for review') };
 
   return <>
-    <div className="review-context-bar"><div className="context-icon"><FileVideo2 size={18} /></div><div><strong>{active?.clipName || 'Loading clip record…'}</strong><span>{active?.caseRef ? `${active.caseRef} · ` : ''}{active?.transactionRef || 'No transaction reference'} · {active?.timeMode === 'absolute' ? 'Bank timestamp' : 'Clip-relative time'} {active?.transactionTime}</span></div><div className="context-window"><Clock3 size={15} /> ±{active?.windowSeconds || 0}s window</div><StatusBadge status={record?.status || active?.status || 'running'} />{record?.status === 'completed' && <><a className="button button-outline button-compact" href={`/api/evidence/${record.id}/manifest.json`} download><FileCode2 size={15} /> Manifest</a><a className="button button-outline button-compact" href={`/api/evidence/${record.id}/bsa63.pdf`} download><BadgeCheck size={15} /> BSA Sec 63</a><a className="button button-outline button-compact evidence-download" href={`/api/evidence/${record.id}.pdf`} download><Download size={15} /> PDF</a><a className="button button-primary button-compact" href={`/api/evidence/${record.id}/bundle.zip`} download><HardDrive size={15} /> Case Bundle (.zip)</a></>}</div>
+    <div className="review-context-bar"><div className="context-icon"><FileVideo2 size={18} /></div><div><strong>{active?.clipName || t('Loading clip record…')}</strong><span>{active?.caseRef ? `${active.caseRef} · ` : ''}{active?.transactionRef || t('No transaction reference')} · {active?.timeMode === 'absolute' ? t('Bank timestamp') : t('Clip-relative time')} {active?.transactionTime}</span></div><div className="context-window"><Clock3 size={15} /> ±{active?.windowSeconds || 0}{t('s window')}</div><StatusBadge status={record?.status || active?.status || 'running'} />{record?.status === 'completed' && <><a className="button button-outline button-compact" href={`/api/evidence/${record.id}/manifest.json`} download><FileCode2 size={15} />{t('Manifest JSON')}</a><a className="button button-outline button-compact" href={`/api/evidence/${record.id}/manifest.csv`} download><FileSpreadsheet size={15} />{t('Manifest CSV')}</a><a className="button button-outline button-compact evidence-download" href={`/api/evidence/${record.id}.pdf`} download><Download size={15} />{t('Forensic evidence sheet')}</a></>}</div>
     {record && (record.status === 'queued' || record.status === 'running') && <div className="processing-banner"><LoaderCircle size={18} className="spin" /><div><strong>{record.status === 'queued' ? 'Waiting for the previous scan' : 'Scanning the transaction window'}</strong><span>{record.status === 'queued' ? 'This scan will start automatically.' : `${record.result.sampledFrames ?? 0} frames checked`}</span></div><span className="process-time">{record.status === 'queued' ? 'QUEUED' : `${record.result.progressPercent ?? 0}%`}</span></div>}
     {record?.status === 'failed' && <div className="error-banner"><AlertCircle size={18} /><div><strong>Analysis could not complete</strong><span>{record.error}</span></div></div>}
     {canAnchor && record?.status === 'completed' && <button type="button" className="button button-outline button-compact" disabled={anchoring} onClick={() => void anchorEvidence()}><Fingerprint size={15} />{anchoring ? 'Submitting fingerprint…' : 'Anchor manifest on blockchain'}</button>}
-    {record?.status === 'completed' && <button type="button" className="button button-outline button-compact" onClick={() => characteristicsRef.current?.focus()}><Eye size={15} /> Physical characteristics</button>}
     {alerts.length > 0 && (
       <div className="alert-stack">
         {alerts.map((alert, idx) => (
@@ -1870,86 +1882,81 @@ function Review({ analysisId, analysisSummary, canAnchor, onOpenSearch, onToast,
         ))}
       </div>
     )}
-    {record?.status === 'completed' && <section className="panel clip-player-panel footage-review-panel">
-      <SectionTitle title="Face visibility and case handoff" detail={missingFaces === undefined
-        ? 'This analysis predates frame-by-frame visibility sampling. You can still record an observation.'
-        : `${missingFaces.length} of ${record.result.personFrames ?? 0} sampled frames with a detected person had no face detection.`}
-        action={<a className="button button-outline button-compact" href={`/api/evidence/${record.id}/bundle.zip?include_original=true`} download><Download size={15} /> Case bundle with original footage</a>} />
-      {missingFaces && missingFaces.length > 0 && <p className="footage-assessment-summary">A missed detection has several possible causes. <button type="button" className="text-button" onClick={() => { inspectSourceAt(missingFaces[0]); setObservationTime(String(missingFaces[0])); }}>Inspect first frame at {formatDuration(missingFaces[0])}</button></p>}
-      <form className="footage-observation-form" onSubmit={(event) => void saveObservation(event)}>
-        <label>Clip time (seconds)<input type="number" min="0" step="0.001" required value={observationTime} onChange={(e) => setObservationTime(e.target.value)} /></label>
-        <button type="button" className="button button-outline button-compact" onClick={() => { if (videoRef.current?.readyState) { videoRef.current.pause(); setObservationTime(videoRef.current.currentTime.toFixed(3)); } }}>Use source player time</button>
-        <label>Investigator observation<select value={visibility} onChange={(e) => setVisibility(e.target.value as FaceVisibility)}>{Object.entries(visibilityLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-        {relatedIncidents.length > 0 && <label>Related incident on this camera (optional)<select value={incidentId} onChange={(e) => setIncidentId(e.target.value)}><option value="">Choose only if you verified the link</option>{relatedIncidents.map((incident) => <option key={incident.id} value={incident.id}>{new Date(incident.occurredAt).toLocaleString('en-IN')} · {incident.kind}</option>)}</select></label>}
-        <label>Notes (optional)<input value={observationNote} maxLength={500} onChange={(e) => setObservationNote(e.target.value)} placeholder="What is visible at this time?" /></label>
-        <button className="button button-primary button-compact" type="submit" disabled={savingObservation}>{savingObservation ? 'Saving…' : 'Save observation'}</button>
-      </form>
-      {(record.observations ?? []).map((ob) => <p key={ob.id} className="footage-assessment-summary"><button type="button" className="text-button" onClick={() => inspectSourceAt(ob.time)}>{formatDuration(ob.time)}</button> · <strong>{visibilityLabels[ob.visibility]}</strong>{ob.note && ` · ${ob.note}`}{ob.incident && <> · <a href={`/api/live-incidents/${ob.incident.id}/image`}>Linked incident snapshot</a></>}</p>)}
-    </section>}
+    {record?.status === 'completed' && <details className="footage-review-details">
+      <summary>
+        <span><strong>{t('Optional: add a video note')}</strong><small>{(record.observations ?? []).length} {t('saved')} · {missingFaces === undefined ? t('face visibility not measured') : `${missingFaces.length} ${t('missed face detections')}`}</small></span>
+        <ChevronDown size={17} />
+      </summary>
+      <div className="footage-review-content">
+        {missingFaces && missingFaces.length > 0 && <p className="footage-assessment-summary">A missed face can result from angle, cover, lighting, or image quality. <button type="button" className="text-button" onClick={() => { inspectSourceAt(missingFaces[0]); setObservationTime(String(missingFaces[0])); }}>Review {formatDuration(missingFaces[0])}</button></p>}
+        <form className="footage-observation-form" onSubmit={(event) => void saveObservation(event)}>
+          <label>{t('Clip time (seconds)')}<input type="number" min="0" step="0.001" required value={observationTime} onChange={(e) => setObservationTime(e.target.value)} /></label>
+          <button type="button" className="button button-outline button-compact" onClick={() => { if (videoRef.current?.readyState) { videoRef.current.pause(); setObservationTime(videoRef.current.currentTime.toFixed(3)); } }}>{t('Use player time')}</button>
+          <label>{t('What did you observe?')}<select value={visibility} onChange={(e) => setVisibility(e.target.value as FaceVisibility)}>{Object.entries(visibilityLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+          <label>{t('Note (optional)')}<input value={observationNote} maxLength={500} onChange={(e) => setObservationNote(e.target.value)} placeholder={t('Add a short note')} /></label>
+          <button className="button button-primary button-compact" type="submit" disabled={savingObservation}>{savingObservation ? t('Saving…') : t('Save note')}</button>
+        </form>
+        {(record.observations ?? []).map((ob) => <p key={ob.id} className="footage-assessment-summary"><button type="button" className="text-button" onClick={() => inspectSourceAt(ob.time)}>{formatDuration(ob.time)}</button> · <strong>{visibilityLabels[ob.visibility]}</strong>{ob.note && ` · ${ob.note}`}{ob.incident && <> · <a href={`/api/live-incidents/${ob.incident.id}/image`}>Linked incident snapshot</a></>}</p>)}
+      </div>
+    </details>}
     <div className="review-grid">
-      <section className="panel candidate-panel"><SectionTitle title="Face frame candidates" detail={record?.status === 'completed' ? `${record.candidates.length} frames · sorted by quality score (${record.result.embeddingModel || 'local'})` : 'Waiting for analysis results'} action={record?.status === 'completed' && record.candidates.length > 0 ? <span className="sorted-indicator"><SlidersHorizontal size={14} /> BEST FIRST</span> : undefined} />
-        {record?.status === 'completed' && record.candidates.length ? <div className="candidate-grid">{record.candidates.map((candidate, index) => <button className={`candidate-card ${selected?.id === candidate.id ? 'candidate-selected' : ''}`} onClick={() => setSelectedId(candidate.id)} key={candidate.id}>
-          <div className="candidate-image-wrap"><img src={candidate.imageUrl} alt={`Face candidate at ${candidate.timeLabel}`} /><span className="candidate-rank">{String(index + 1).padStart(2, '0')}</span><span className={`quality-badge ${candidate.score >= 75 ? 'quality-high' : candidate.score >= 50 ? 'quality-mid' : 'quality-low'}`}>{Math.round(candidate.score)}<small> / 100</small></span></div>
+      <section className="panel candidate-panel"><SectionTitle title="Extracted face frames" detail={record?.status === 'completed' ? `${record.candidates.length} face frames extracted from ${record.result.sampledFrames || 0} sampled video frames · ${record.persons?.length || 0} review groups` : 'Waiting for analysis results'} action={record?.status === 'completed' && record.candidates.length > 0 ? <span className="sorted-indicator"><SlidersHorizontal size={14} /> BEST FIRST</span> : undefined} />
+        {record?.status === 'completed' && record.candidates.length ? <>
+          <div className="person-review-groups" aria-label="People in this analysis">
+            <button type="button" className={`button button-outline button-compact ${personFilter === 'all' ? 'person-filter-active' : ''}`} onClick={() => { setPersonFilter('all'); setCandidatePage(0); }}>All people · {record.candidates.length}</button>
+            {(record.persons ?? []).map((person) => <div className="person-review-group" key={person.id}>
+              <button type="button" className={`button button-outline button-compact ${personFilter === person.id ? 'person-filter-active' : ''}`} onClick={() => { setPersonFilter(person.id); setSelectedId(person.bestCandidateId); setCandidatePage(0); }}>
+                {person.label} · {person.frameCount} frames · {person.trackIds.length ? `Track${person.trackIds.length > 1 ? 's' : ''} ${person.trackIds.map((id) => String(id).padStart(2, '0')).join(', ')}` : 'untracked'}
+              </button>
+              <a className="person-frames-download" href={`/api/analyses/${record.id}/persons/${person.id}/frames.zip`} download={`${person.id}-all-frames.zip`}><Download size={14} /> Download all frames</a>
+            </div>)}
+          </div>
+          <div className="candidate-grid">{visibleCandidates.map((candidate, index) => <button className={`candidate-card ${selected?.id === candidate.id ? 'candidate-selected' : ''}`} onClick={() => setSelectedId(candidate.id)} key={candidate.id}>
+          <div className="candidate-image-wrap"><img src={candidate.imageUrl} alt={`Face candidate at ${candidate.timeLabel}`} /><span className="candidate-rank">{String(index + 1 + candidatePage * candidatePageSize).padStart(2, '0')}</span><span className={`quality-badge ${candidate.score >= 75 ? 'quality-high' : candidate.score >= 50 ? 'quality-mid' : 'quality-low'}`}>{Math.round(candidate.score)}<small> / 100</small></span></div>
           <div className="candidate-card-meta"><strong>{candidate.timeLabel}</strong><span>TRACK {String(candidate.trackId).padStart(2, '0')}</span></div>
           <div className="candidate-mini-metrics"><i style={{ width: `${candidate.score}%` }} /></div>
           {candidate.flags.length > 0 && <div className="candidate-flags">{candidate.flags.slice(0, 2).map((flag) => <span key={flag}>{flag}</span>)}</div>}
-        </button>)}</div> : record?.status === 'completed' ? <div className="no-candidates"><div className="no-candidate-icon"><ScanFace size={24} /></div><h3>No face candidates found</h3><p>Try a wider time window or a clearer clip export. Low resolution, occlusion and camera angle can affect detection.</p><div className="no-candidate-meta"><span>{record.result.sampledFrames || 0} frames sampled</span><span>{record.result.peopleSeen || 0} person tracks</span></div></div> : <div className="candidate-loading"><LoaderCircle size={22} className="spin" /><span>Candidate frames appear here when analysis finishes.</span></div>}
+        </button>)}</div>
+          {bestFirstCandidates.length > candidatePageSize && <div className="candidate-pagination"><span>Showing {candidatePage * candidatePageSize + 1}–{Math.min((candidatePage + 1) * candidatePageSize, bestFirstCandidates.length)} of {bestFirstCandidates.length}</span><button type="button" className="button button-outline button-compact" disabled={candidatePage === 0} onClick={() => setCandidatePage((page) => Math.max(0, page - 1))}>Previous</button><button type="button" className="button button-outline button-compact" disabled={(candidatePage + 1) * candidatePageSize >= bestFirstCandidates.length} onClick={() => setCandidatePage((page) => page + 1)}>Next</button></div>}
+        </> : record?.status === 'completed' ? <div className="no-candidates"><div className="no-candidate-icon"><ScanFace size={24} /></div><h3>No face candidates found</h3><p>Try a wider time window or a clearer clip export. Low resolution, occlusion and camera angle can affect detection.</p><div className="no-candidate-meta"><span>{record.result.sampledFrames || 0} frames sampled</span><span>{record.result.peopleSeen || 0} person tracks</span></div></div> : <div className="candidate-loading"><LoaderCircle size={22} className="spin" /><span>Candidate frames appear here when analysis finishes.</span></div>}
       </section>
 
       <aside className="review-side-stack">
-        <section className="panel selected-panel"><SectionTitle title="Selected frame" detail={selected ? `Track ${String(selected.trackId).padStart(2, '0')} · ${selected.timeLabel}` : 'Choose a candidate'} />
+        <section className="panel selected-panel"><SectionTitle title="Selected frame" detail={selected ? `${selectedPerson?.label ?? `Track ${String(selected.trackId).padStart(2, '0')}`} · ${selected.timeLabel}` : 'Choose a candidate'} />
           {selected ? <>
             <div className="enhance-toggle">
               <div className="segmented-control" aria-label="Image view mode">
-                <button type="button" className={!showEnhanced ? 'segment-active' : ''} onClick={() => setShowEnhanced(false)}>Original Raw</button>
-                <button type="button" className={showEnhanced ? 'segment-active' : ''} onClick={() => setShowEnhanced(true)}>Enhanced (2×)</button>
+                <button type="button" className={!showEnhanced ? 'segment-active' : ''} onClick={() => setShowEnhanced(false)}>{t('Original Raw')}</button>
+                <button type="button" className={showEnhanced ? 'segment-active' : ''} onClick={() => setShowEnhanced(true)}>{t('Enhanced (2×)')}</button>
               </div>
-              <button type="button" className="text-button" onClick={() => setShowFilters((v) => !v)}><SlidersHorizontal size={13} /> Light</button>
+              <button type="button" className="text-button" onClick={() => setShowFilters((v) => !v)}><SlidersHorizontal size={13} /> {t('Light')}</button>
               <button type="button" className="text-button" onClick={() => setShowPrivacyModal(true)} title="Blur bystander faces for privacy-compliant sharing">
-                <EyeOff size={14} /> Privacy Frame
+                <EyeOff size={14} /> {t('Privacy Frame')}
               </button>
             </div>
             {showEnhanced && <div className="enhance-note">ENHANCED FOR REVIEW ONLY (CLAHE + Unsharp 2×). Original unedited crop is preserved and hashed.</div>}
             {showFilters && (
               <div className="forensic-sliders">
-                <div className="forensic-slider-row"><label htmlFor="light-brightness">Brightness</label><input id="light-brightness" name="brightness" type="range" min={60} max={200} value={brightness} onChange={(e) => setBrightness(Number(e.target.value))} /><strong>{brightness}%</strong></div>
-                <div className="forensic-slider-row"><label htmlFor="light-contrast">Contrast</label><input id="light-contrast" name="contrast" type="range" min={60} max={220} value={contrast} onChange={(e) => setContrast(Number(e.target.value))} /><strong>{contrast}%</strong></div>
+                <div className="forensic-slider-row"><label htmlFor="light-brightness">{t('Brightness')}</label><input id="light-brightness" name="brightness" type="range" min={60} max={200} value={brightness} onChange={(e) => setBrightness(Number(e.target.value))} /><strong>{brightness}%</strong></div>
+                <div className="forensic-slider-row"><label htmlFor="light-contrast">{t('Contrast')}</label><input id="light-contrast" name="contrast" type="range" min={60} max={220} value={contrast} onChange={(e) => setContrast(Number(e.target.value))} /><strong>{contrast}%</strong></div>
               </div>
             )}
             <div className="selected-image"><img style={{ filter: `brightness(${brightness}%) contrast(${contrast}%)` }} src={showEnhanced ? selected.enhancedUrl : selected.imageUrl} alt={showEnhanced ? 'Enhanced candidate face crop' : 'Selected candidate face crop'} /><span className="selected-score">{Math.round(selected.score)}<small> QUALITY</small></span></div>
-            <button className="text-button frame-link" onClick={() => inspectSourceAt(selected.time)}><Play size={14} /> Find this time in clip <span>{selected.timeLabel}</span></button>
+            <button className="text-button frame-link" onClick={() => inspectSourceAt(selected.time)}><Play size={14} /> {t('Find this time in clip')} <span>{selected.timeLabel}</span></button>
+            <button className="button button-search" onClick={() => onOpenSearch(selected.id)}><Search size={16} /> {t('Search SFace embeddings')} <ArrowRight size={16} /></button>
             {record && pictureFrames.length > 0 && <TrackFacePicture
-              key={pictureFrames.map((frame) => frame.id).join(',')} analysis={record} frames={pictureFrames} />}
-            <QualityBars metrics={selected.metrics} />
-            <div className="review-flags"><strong>Reliability flags</strong>{selected.flags.length ? selected.flags.map((flag) => <span className="flag-chip" key={flag}><AlertCircle size={13} />{flag}</span>) : <span className="clear-flag"><Check size={13} /> No occlusion or quality flags</span>}</div>
-            <label className="review-note" htmlFor="investigator-note"><span>Investigator note</span><textarea id="investigator-note" name="note" value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} placeholder="Add an observation or comparison note…" /></label>
-            <div className="review-actions"><button className={`button button-outline ${selected.reviewStatus === 'rejected' ? 'button-rejected' : ''}`} disabled={busy} onClick={() => void mark('rejected')}><X size={15} /> Exclude</button><button className="button button-primary" disabled={busy} onClick={() => void mark('selected')}><UserRoundCheck size={16} /> Mark for review</button></div>
-            <button className="button button-search" onClick={() => onOpenSearch(selected.id)}><Search size={16} /> Search SFace embeddings <ArrowRight size={16} /></button>
-            <div className="watchlist-arm-row">
-              <input id="watchlist-suspect-label" name="suspect_label" aria-label="Suspect label for live watchlist" value={suspectLabel} onChange={(e) => setSuspectLabel(e.target.value)} maxLength={40} placeholder="Suspect label" />
-              <button type="button" className="button button-outline button-compact" disabled={arming || !suspectLabel.trim()} onClick={() => void armWatchlist()}>
-                {arming ? <LoaderCircle size={13} className="spin" /> : <ShieldAlert size={14} />} Arm Live Watchlist
-              </button>
-            </div>
+              key={pictureFrames.map((frame) => frame.id).join(',')} analysis={record} frames={pictureFrames} personGroup={selectedPerson} />}
+            <details className="quality-details">
+              <summary><span className="quality-details-closed">{t('Show details')}</span><span className="quality-details-open">{t('Hide details')}</span><ChevronDown size={15} /></summary>
+              <QualityBars metrics={selected.metrics} />
+              <p className="quality-method-note">These 0–100 visual review signals summarize sharpness, brightness balance, estimated face angle, crop size, and detector confidence. They are not probabilities or identity scores.</p>
+              <div className="review-flags"><strong>Reliability flags</strong>{selected.flags.length ? selected.flags.map((flag) => <span className="flag-chip" key={flag}><AlertCircle size={13} />{flag}</span>) : <span className="clear-flag"><Check size={13} /> No occlusion or quality flags</span>}</div>
+            </details>
+            <label className="review-note" htmlFor="investigator-note"><span>{t('Investigator note')}</span><textarea id="investigator-note" name="note" value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} placeholder={t('Add an observation or comparison note…')} /></label>
+            <div className="review-actions"><button className={`button button-outline ${selected.reviewStatus === 'rejected' ? 'button-rejected' : ''}`} disabled={busy} onClick={() => void mark('rejected')}><X size={15} /> {t('Exclude')}</button><button className="button button-primary" disabled={busy} onClick={() => void mark('selected')}><UserRoundCheck size={16} /> {t('Mark for review')}</button></div>
           </> : <div className="selected-empty"><ScanFace size={24} /><p>Candidate details and review actions appear here.</p></div>}
         </section>
         <section className="panel clip-player-panel"><SectionTitle title="Source footage" detail="Stored locally · use controls to inspect context" />{record ? <video ref={videoRef} src={`/api/clips/${record.clipId}/video`} controls muted playsInline preload="metadata" /> : <div className="video-skeleton"><LoaderCircle size={20} className="spin" /></div>}<div className="source-meta"><span><LockKeyhole size={13} /> LOCAL FILE</span><span>{record?.result?.windowStart !== undefined ? `${formatDuration(record.result.windowStart)}–${formatDuration(record.result.windowEnd || 0)}` : 'Transaction window'}</span></div></section>
-        {record?.status === 'completed' && (
-          <section ref={characteristicsRef} tabIndex={-1} aria-label="Physical characteristics" className="panel clip-player-panel">
-            <SectionTitle title="Physical characteristics" detail="Footage assessment for the analyzed time window" />
-            <p className="footage-assessment-summary">{record.result.sampledFrames ?? 0} frames sampled · {record.candidates.length} face candidates saved{record.result.trackingEngine ? ` · ${record.result.trackingEngine}` : ''}</p>
-            <p className="footage-assessment-summary">{bestCandidate
-              ? `Highest-ranked face crop at ${bestCandidate.timeLabel} · image quality ${Math.round(bestCandidate.score)}/100${bestCandidate.flags.length ? ` · ${bestCandidate.flags.join(', ')}` : ''}`
-              : 'No face crop was found in this window. Open the source footage to inspect the scene.'}</p>
-            <dl className="footage-assessment">
-              <div><dt>Height</dt><dd>Needs a calibrated view with head and feet visible.</dd></div>
-              <div><dt>Weight</dt><dd>Needs an independent measurement.</dd></div>
-              <div><dt>Age</dt><dd>Needs a verified record or a validated age-range model with a clear face view.</dd></div>
-              <div><dt>Gender</dt><dd>Needs self-reported or verified information.</dd></div>
-            </dl>
-            <button type="button" className="text-button frame-link" onClick={() => inspectSourceAt(assessmentTime)}><Video size={14} /> {bestCandidate ? 'Inspect the highest-ranked frame' : 'Inspect the start of the window'} <span>{formatDuration(assessmentTime)}</span></button>
-          </section>
-        )}
       </aside>
     </div>
     {record?.status === 'completed' && <section className="panel timeline-panel"><SectionTitle title="Transaction timeline" detail="Candidate frames within the selected time window" />
@@ -1984,8 +1991,10 @@ function Review({ analysisId, analysisSummary, canAnchor, onOpenSearch, onToast,
 }
 
 function QualityBars({ metrics }: { metrics: Candidate['metrics'] }) {
+  const { t } = useLocale();
   const rows: [string, number][] = [
     ['Sharpness', metrics.sharpness],
+    ...(typeof metrics.resolution === 'number' ? [['Resolution', metrics.resolution] as [string, number]] : []),
     ['Illumination', metrics.illumination],
     ['Pose', metrics.pose],
     ['Face size', metrics.faceSize],
@@ -1993,7 +2002,7 @@ function QualityBars({ metrics }: { metrics: Candidate['metrics'] }) {
   if (typeof metrics.occlusionFree === 'number') {
     rows.push(['Clear face', metrics.occlusionFree]);
   }
-  return <div className="quality-breakdown"><div className="quality-heading"><strong>Frame quality signals</strong><span>0–100</span></div>{rows.map(([label, value]) => <div className="quality-row" key={label}><span>{label}</span><div><i style={{ width: `${value}%` }} /></div><strong>{value}</strong></div>)}</div>;
+  return <div className="quality-breakdown"><div className="quality-heading"><strong>{t('Frame quality signals')}</strong><span>0–100</span></div>{rows.map(([label, value]) => <div className="quality-row" key={label}><span>{t(label)}</span><div><i style={{ width: `${value}%` }} /></div><strong>{value}</strong></div>)}</div>;
 }
 
 function SearchWorkspace({ analyses, candidateId, onCandidateChange, onReview }: {

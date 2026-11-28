@@ -112,6 +112,7 @@ def init_db() -> None:
                 image_path TEXT NOT NULL,
                 descriptor_json TEXT NOT NULL,
                 bbox_json TEXT NOT NULL DEFAULT '[]',
+                metrics_json TEXT NOT NULL DEFAULT '{}',
                 review_status TEXT NOT NULL DEFAULT 'unreviewed',
                 note TEXT NOT NULL DEFAULT ''
             );
@@ -279,6 +280,8 @@ def init_db() -> None:
         cand_columns = {row[1] for row in db.execute("PRAGMA table_info(candidates)")}
         if "bbox_json" not in cand_columns:
             db.execute("ALTER TABLE candidates ADD COLUMN bbox_json TEXT NOT NULL DEFAULT '[]'")
+        if "metrics_json" not in cand_columns:
+            db.execute("ALTER TABLE candidates ADD COLUMN metrics_json TEXT NOT NULL DEFAULT '{}'")
 
         audit_columns = {row[1] for row in db.execute("PRAGMA table_info(audit_log)")}
         if "previous_hash" not in audit_columns:

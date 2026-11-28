@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import base64
 import hashlib
 import os
 import sqlite3
@@ -8,6 +9,7 @@ import sys
 import tempfile
 import time
 import uuid
+import zipfile
 from pathlib import Path
 
 import cv2
@@ -169,7 +171,7 @@ def run() -> None:
             ok, frame = cap.read()
             cap.release()
             assert ok and cv2.imwrite(str(image_path), frame)
-            descriptor = [0.1767767] * 32
+            descriptor = [0.08838835] * 128
             candidate_ids = [uuid.uuid4().hex, uuid.uuid4().hex]
             with store.connect() as db:
                 db.execute("""INSERT INTO analyses(id,clip_id,transaction_time,time_mode,clip_start_time,transaction_ref,
@@ -187,6 +189,14 @@ def run() -> None:
                         (candidate_id, analysis_fk, clip_id, 3.5, 1, 82.0, 82, 91, 77, 88, .93,
                          json.dumps([]), str(image_path), json.dumps(descriptor)))
 
+            geometry = client.get(f"/api/analyses/{analysis_id}/geometry")
+            assert geometry.status_code == 200, geometry.text
+            geometry_payload = geometry.json()
+            assert geometry_payload["sourceEvidence"]["sha256"] == clip["sha256"]
+            assert geometry_payload["frames"]
+            legacy_frame = next(item for item in geometry_payload["frames"] if item["candidateId"] == candidate_ids[0])
+            assert all(region["status"] == "unavailable" for region in legacy_frame["regions"])
+
             reviewed = client.patch(f"/api/candidates/{candidate_ids[0]}/review", headers={"X-CSRF-Token": csrf},
                                     json={"status": "selected", "note": "Synthetic review check"})
             assert reviewed.status_code == 200
@@ -194,20 +204,63 @@ def run() -> None:
             assert search.status_code == 200 and search.json()["matches"][0]["similarity"] > 99
             assert "not identity verification" in search.json()["notice"]
             pdf = client.get(f"/api/evidence/{analysis_id}.pdf")
-            assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF")
+            assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF"), (pdf.status_code, pdf.text[:500])
+            if os.environ.get("DRISHTI_SMOKE_PDF_OUT"):
+                Path(os.environ["DRISHTI_SMOKE_PDF_OUT"]).write_bytes(pdf.content)
+            assert "forensic-evidence-sheet-" in pdf.headers.get("content-disposition", "")
             assert client.get(f"/api/evidence/{analysis_id}.pdf").content.startswith(b"%PDF")
-            assert client.get(f"/api/evidence/{analysis_id}/bsa63.pdf").content.startswith(b"%PDF")
-            bundle_res = client.get(f"/api/evidence/{analysis_id}/bundle.zip")
-            assert bundle_res.status_code == 200
-            import io, zipfile
-            with zipfile.ZipFile(io.BytesIO(bundle_res.content)) as zf:
-                names = set(zf.namelist())
-                assert {"evidence-sheet.pdf", "bsa-section-63-certificate.pdf", "evidence-manifest.json", "audit-trail.json"}.issubset(names), names
+            assert client.get(f"/api/evidence/{analysis_id}/bsa63.pdf").status_code == 404
+            assert client.get(f"/api/evidence/{analysis_id}/bundle.zip").status_code == 404
+            import csv, io
+            manifest_csv = client.get(f"/api/evidence/{analysis_id}/manifest.csv")
+            assert manifest_csv.status_code == 200
+            actual_header = next(csv.reader(io.StringIO(manifest_csv.text)))
+            actual_header[0] = actual_header[0].removeprefix("\ufeff")
+            with (ROOT / "PS04_demo_data/00_format_samples/clip_manifest_TEMPLATE.csv").open(encoding="utf-8", newline="") as template:
+                template_header = next(csv.reader(template))
+                assert actual_header == template_header, (actual_header, template_header)
+            assert client.get("/api/journal/sample.txt").status_code == 200
+            from backend.main import _parse_journal_entries
+            sample_ej = (ROOT / "PS04_demo_data/00_format_samples/ej_journal_FORMAT_SAMPLE.txt").read_text(encoding="utf-8")
+            ej_rows = _parse_journal_entries(sample_ej, "ATM-01")
+            assert len(ej_rows) == 4, ej_rows
+            assert ej_rows[1]["txn_ref"] == "628713004512" and "CASH TAKEN" in ej_rows[1]["status"]
+            assert ej_rows[2]["txn_ref"] == "628713004513" and "RESP 55 FAIL" in ej_rows[2]["status"]
             assert client.get("/api/dossier").status_code == 200
             assert client.put("/api/dossier", headers={"X-CSRF-Token": csrf}, json={"fir_number": "FIR-01/2026", "ncrp_ack": "1930-998811", "loss_inr": 45000}).status_code == 200
             assert client.get("/api/security/compliance-report.json").status_code == 200
             enhanced_res = client.get(f"/api/candidates/{candidate_ids[0]}/enhanced")
             assert enhanced_res.status_code == 200 and enhanced_res.headers.get("x-forensic-enhancement")
+            # Exercise the same local enhancement API called by the Drishti UI.
+            # Use a deterministic detector row so the synthetic non-face video
+            # fixture can validate the full decode/rank/upscale/label/encode path.
+            from unittest.mock import patch
+            fake_face = np.array([[320, 190, 180, 170, 365, 240, 455, 240,
+                                   410, 275, 375, 320, 445, 320, .99]], dtype=np.float32)
+            with patch("backend.analysis.new_face_detector", return_value=lambda _image: fake_face):
+                review_image = client.post("/api/face-enhancement", headers={"X-CSRF-Token": csrf}, json={
+                    "candidate_ids": [candidate_ids[0]], "same_person_confirmed": True, "single_track": True,
+                })
+            assert review_image.status_code == 200, review_image.text
+            review_payload = review_image.json()
+            assert review_payload["fused"] is False and review_payload["bestOriginal"]["id"] == candidate_ids[0]
+            assert review_payload["imageUrl"].startswith("data:image/png;base64,")
+            enhanced_png = base64.b64decode(review_payload["imageUrl"].split(",", 1)[1])
+            decoded_review = cv2.imdecode(np.frombuffer(enhanced_png, dtype=np.uint8), cv2.IMREAD_COLOR)
+            assert decoded_review is not None and decoded_review.shape[1] == 1280
+            # A valid locally processed image is returned even if optional FSRCNN weights are unavailable.
+            assert decoded_review.shape[0] > 0
+            full_analysis = client.get(f"/api/analyses/{analysis_id}").json()
+            assert len(full_analysis["persons"]) >= 1
+            person_export = client.get(
+                f"/api/analyses/{analysis_id}/persons/{full_analysis['persons'][0]['id']}/frames.zip"
+            )
+            assert person_export.status_code == 200
+            with zipfile.ZipFile(io.BytesIO(person_export.content)) as archive:
+                exported_files = set(archive.namelist())
+                assert "frame-manifest.json" in exported_files
+                assert any(name.startswith("source-frames/") for name in exported_files)
+                assert any(name.startswith("face-crops/") for name in exported_files)
             redacted_res = client.get(f"/api/candidates/{candidate_ids[0]}/frame-redacted")
             assert redacted_res.status_code == 200 and redacted_res.content[:2] == b"\xff\xd8"
 
@@ -372,7 +425,8 @@ def run() -> None:
         print("PASS: account bootstrap, approval, login/RBAC/CSRF, redacted auth throttling, SQLite checks,")
         print("      evidence integrity sweep, encrypted DB backup/restore and passphrase validation, upload, 4 channels, metadata,")
         print("      SHA-256/tamper check, timestamp validation,")
-        print("      person/face analysis, candidate review/search, audit tamper check, report, PDF export, and delete.")
+        print("      person/face analysis, geometry source observations, candidate review/search, local best-frame enhancement, person frame ZIP export,")
+        print("      audit tamper check, report, PDF export, and delete.")
 
 
 if __name__ == "__main__":

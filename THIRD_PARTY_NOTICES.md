@@ -12,6 +12,10 @@
 
 `face_recognition_sface_2021dec.onnx` is distributed under the Apache License 2.0 via OpenCV Zoo. See the [upstream SFace model directory](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface).
 
+## FSRCNN x2 — local review-image upscaler
+
+`backend/models/FSRCNN_x2.pb` is the pretrained FSRCNN x2 model from [Saafke/FSRCNN_Tensorflow](https://github.com/Saafke/FSRCNN_Tensorflow), licensed Apache-2.0. The full upstream license is included in `backend/models/FSRCNN_LICENSE.txt`. This generic super-resolution model may estimate image texture; its output is labelled review-only and is not original evidence.
+
 ## OpenCV
 
 OpenCV is used for video decode, image processing, and ONNX inference. See the [OpenCV license](https://github.com/opencv/opencv/blob/4.x/LICENSE).
