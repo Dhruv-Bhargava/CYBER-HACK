@@ -1,8 +1,8 @@
-import CrossCameraFaceReview from './FaceEnhancement';
+import CrossCameraFaceReview, { TrackFacePicture } from './FaceEnhancement';
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Activity, AlertCircle, AlertTriangle, ArrowDownRight, ArrowRight, BadgeCheck, BarChart3, Bell,
+  Activity, AlertCircle, AlertTriangle, ArrowDownRight, ArrowRight, BadgeCheck, BarChart3,
   Camera, Check, CheckCircle2, ChevronDown, ChevronRight, Clock3, Crosshair,
   Database, Download, Eye, EyeOff, FileClock, FileCode2, FileSearch, FileSpreadsheet, FileVideo2,
   Fingerprint, FolderOpen, Gauge, HardDrive, History, House, Link2, LoaderCircle, LogOut,
@@ -21,14 +21,14 @@ type Toast = { kind: 'success' | 'error'; message: string } | null;
 type SlotModalTarget = { channelId: string; streamId: string; replaceClipId?: string; mode?: 'file' | 'ipcam' } | null;
 
 const pageCopy: Record<Page, { title: string; subtitle: string }> = {
-  desk: { title: 'PS04 · ATM Suspect Face Extraction', subtitle: 'Link ATM CCTV / DVR footage to bank transaction timestamps, extract ranked suspect faces with quality flags & export sealed evidence.' },
+  desk: { title: 'Find clear faces in a video', subtitle: 'Choose a CCTV video, enter the time, and scan for clear face pictures.' },
   surveillance: { title: 'Real-Time Detection Console (Local Sandbox)', subtitle: 'Optional real-time local/IP-Webcam AI monitor that collects suspicious scene & face DB evidence automatically and alerts on repeat appearances (no live bank CCTV link).' },
   intel: { title: 'Case intel & journey', subtitle: 'Multi-camera suspect reconstruction, live SFace watchlist & courtroom readiness brief.' },
   library: { title: 'Video library', subtitle: 'Four local evidence channels with upload, replace, delete, FFmpeg normalization & container forensics.' },
   search: { title: 'Cross-clip search', subtitle: 'Search SFace 128-D face embeddings across other uploaded clips.' },
   reports: { title: 'Reports & analytics', subtitle: 'Forensic metrics, reliability flags, and 4-stream person detection telemetry.' },
   audit: { title: 'Audit trail', subtitle: 'Tamper-evident hash-linked operator actions and surveillance alerts.' },
-  review: { title: 'Evidence review', subtitle: 'Compare raw and enhanced frames, inspect lighting, redact bystanders, flag suspect & seal evidence.' },
+  review: { title: 'Review face pictures', subtitle: 'Choose a picture to check it against the original video.' },
   accounts: { title: 'Access control', subtitle: 'Approve local investigator accounts and revoke access.' },
   security: { title: 'Security center', subtitle: 'Database health, SHA-256 sweeps, AES-256-GCM backups, and manifest seal verification.' },
 };
@@ -189,19 +189,26 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
 
   const selectedAnalysis = analyses.find((item) => item.id === selectedAnalysisId);
   const pageMeta = pageCopy[page];
-  const warningCount = events.filter((item) => item.severity === 'warning' || item.severity === 'critical').length;
 
   const navButtons = (
     <nav className="main-nav" aria-label="Main navigation">
       <NavItem active={page === 'desk' || page === 'review'} label="Case desk" icon={<House size={15} />} onClick={() => { setPage('desk'); setSmallNavOpen(false); }} />
-      <NavItem active={page === 'surveillance'} label="Real-time AI" icon={<Radio size={15} />} count={streamsState?.running ? 4 : undefined} onClick={() => { setPage('surveillance'); setSmallNavOpen(false); }} />
-      <NavItem active={page === 'intel'} label="Case intel" icon={<ShieldAlert size={15} />} count={watchlist.length || undefined} onClick={() => { setPage('intel'); setSmallNavOpen(false); }} />
-      <NavItem active={page === 'library'} label="Video library" icon={<Camera size={15} />} count={clips.length || undefined} onClick={() => { setPage('library'); setSmallNavOpen(false); }} />
+      <NavItem active={page === 'library'} label="Saved videos" icon={<Camera size={15} />} onClick={() => { setPage('library'); setSmallNavOpen(false); }} />
       <NavItem active={page === 'search'} label="Face search" icon={<ScanFace size={15} />} onClick={() => openSearch()} />
-      <NavItem active={page === 'reports'} label="Reports" icon={<BarChart3 size={15} />} onClick={() => { setPage('reports'); setSmallNavOpen(false); }} />
-      <NavItem active={page === 'audit'} label="Audit" icon={<FileClock size={15} />} count={warningCount || undefined} onClick={() => { setPage('audit'); setSmallNavOpen(false); }} />
-      {user.role === 'administrator' && <NavItem active={page === 'accounts'} label="Access" icon={<UsersRound size={15} />} onClick={() => { setPage('accounts'); setSmallNavOpen(false); }} />}
-      {user.role === 'administrator' && <NavItem active={page === 'security'} label="Security" icon={<ShieldCheck size={15} />} onClick={() => { setPage('security'); setSmallNavOpen(false); }} />}
+      <details className="more-nav">
+        <summary>More tools <ChevronDown size={14} /></summary>
+        <div className="more-nav-list" onClick={(event) => {
+          if ((event.target as HTMLElement).closest('button')) event.currentTarget.closest('details')?.removeAttribute('open');
+        }}>
+          <NavItem active={page === 'surveillance'} label="Live cameras" icon={<Radio size={15} />} onClick={() => { setPage('surveillance'); setSmallNavOpen(false); }} />
+          <NavItem active={page === 'intel'} label="Case history" icon={<ShieldAlert size={15} />} onClick={() => { setPage('intel'); setSmallNavOpen(false); }} />
+          <NavItem active={page === 'reports'} label="Reports" icon={<BarChart3 size={15} />} onClick={() => { setPage('reports'); setSmallNavOpen(false); }} />
+          <NavItem active={page === 'audit'} label="Activity log" icon={<FileClock size={15} />} onClick={() => { setPage('audit'); setSmallNavOpen(false); }} />
+          {user.role === 'administrator' && <NavItem active={page === 'accounts'} label="Manage accounts" icon={<UsersRound size={15} />} onClick={() => { setPage('accounts'); setSmallNavOpen(false); }} />}
+          {user.role === 'administrator' && <NavItem active={page === 'security'} label="Security" icon={<ShieldCheck size={15} />} onClick={() => { setPage('security'); setSmallNavOpen(false); }} />}
+          <a href="/security-portal" target="_blank" rel="noopener noreferrer">Security portal</a>
+        </div>
+      </details>
     </nav>
   );
 
@@ -215,19 +222,12 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
             <div className="brand-lockup">
               <button className="icon-button menu-toggle" aria-label="Open navigation" onClick={() => setSmallNavOpen(true)}><Menu size={20} /></button>
               <div className="brand-emblem" aria-hidden="true"><ScanFace size={21} strokeWidth={1.8} /></div>
-              <div><strong>DRISHTI · PS04 FORENSIC COMMAND</strong><span>ATM CCTV SUSPECT FACE EXTRACTION &amp; REAL-TIME LOCAL AI</span></div>
+              <div><strong>Drishti</strong><span>ATM video review</span></div>
             </div>
 
             <div className="top-utility-right">
               <div className="local-status"><span className={`status-orb ${health ? 'status-ready' : 'status-loading'}`} /><span>{health ? 'OFFLINE / LOCAL' : 'CONNECTING'}</span></div>
-              <span className="topbar-divider" />
-              <a className="button button-outline button-compact" href="/security-portal" target="_blank" rel="noopener noreferrer" title="Open Separate Guard & Escalation Security Portal">
-                <ShieldAlert size={14} /> Security Portal ↗
-              </a>
-              <span className="topbar-divider" />
-              <div className="topbar-clock"><span>JAIPUR, RJ</span><strong>{new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false })}</strong></div>
-              <span className="topbar-divider" />
-              <button className="icon-button notification-button" aria-label="Recent alerts" onClick={() => setPage('audit')}><Bell size={18} />{warningCount > 0 && <i />}</button>
+              <a className="guided-desk-link" href="/">Step-by-step guide <ArrowRight size={14} /></a>
               <div className="profile-pill">
                 <div className="profile-avatar">{user.displayName.slice(0, 2).toUpperCase()}</div>
                 <div className="profile-copy"><strong>{user.displayName}</strong><span>{user.role === 'administrator' ? 'Administrator' : 'Investigator'}</span></div>
@@ -238,7 +238,7 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
 
           <div className="top-tabs-row">
             {navButtons}
-            <div className="nav-vault-pill"><HardDrive size={14} /> Local Vault · Zero Cloud · SHA-256</div>
+
           </div>
         </div>
       </header>
@@ -257,7 +257,7 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
           <div className="page-heading">
             <div><h1>{pageMeta.title}</h1><p>{pageMeta.subtitle}</p></div>
             <div className="page-actions">
-              <span className="local-chip"><LockKeyhole size={14} /> AIR-GAPPED LOCAL</span>
+
               <button className="button button-outline button-compact" onClick={() => void refresh(false)} disabled={refreshing}>
                 <RefreshCw size={15} className={refreshing ? 'spin' : ''} /> Refresh
               </button>
@@ -1340,15 +1340,16 @@ const DEFAULT_JOURNAL_CSV = `timestamp,txn_ref,atm_id,status
 function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onDeleteClip, onReview, onRefresh, onToast }: {
   clips: Clip[]; cameras: CameraSlot[]; analyses: Analysis[]; health: Health | null;
   events: EventItem[]; onAddOrChange: (cameraId: string, replaceClipId?: string) => void;
-  onDeleteClip: (clip: Clip) => void; onReview: (id: string) => void; onRefresh: () => void; onToast: (toast: Toast) => void;
+  onDeleteClip: (clip: Clip) => void; onReview: (id: string) => void; onRefresh: () => Promise<void>; onToast: (toast: Toast) => void;
 }) {
   const [clipId, setClipId] = useState('');
   const [mode, setMode] = useState<'clip' | 'absolute'>('clip');
-  const [time, setTime] = useState('00:00:04');
+  const [time, setTime] = useState('');
   const [clipStart, setClipStart] = useState('2026-11-26T14:20:00');
   const [reference, setReference] = useState('');
   const [caseRef, setCaseRef] = useState('');
-  const [windowSeconds, setWindowSeconds] = useState(30);
+  const [windowSeconds, setWindowSeconds] = useState(15);
+  const [quickScan, setQuickScan] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [demoBusy, setDemoBusy] = useState(false);
   const [journalCsv, setJournalCsv] = useState(DEFAULT_JOURNAL_CSV);
@@ -1361,13 +1362,15 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
     setDemoBusy(true);
     try {
       const demo = await api.loadDemo();
+      await onRefresh();
+      setClipId(demo.clips[0]?.id || '');
+      setMode('clip');
       setJournalCsv(demo.sampleJournalCsv);
       setTime(demo.recommendedClipTime);
       setClipStart(demo.recommendedClipStart);
       setReference('TXN-RJP-8841');
       setCaseRef('FIR-JPR-2026-PS04');
-      onToast({ kind: 'success', message: '2 demo clips (ATM-01, ATM-02) loaded; ATM-03 & ATM-04 remain open for your footage/IP Webcam.' });
-      onRefresh();
+      onToast({ kind: 'success', message: 'Sample video and time are ready. Click Scan video.' });
     } catch (err) {
       onToast({ kind: 'error', message: err instanceof Error ? err.message : 'Could not load demo dataset.' });
     } finally {
@@ -1418,6 +1421,7 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
         transaction_ref: reference,
         case_ref: caseRef,
         window_seconds: windowSeconds,
+        quick_scan: quickScan,
       });
       onToast({ kind: 'success', message: 'Analysis started on the local machine.' });
       onReview(result.id);
@@ -1426,65 +1430,79 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
     } finally { setSubmitting(false); }
   };
 
-  const peopleCount = analyses.reduce((count, item) => count + (item.result?.peopleSeen || 0), 0);
-  const reviewedCount = analyses.reduce((count, item) => count + (item.result?.candidateCount || 0), 0);
-
   return (
-    <>
-      <div className="stat-row">
-        <Stat label="Footage clips" value={clips.length} detail="In local evidence vault" icon={<FileVideo2 size={19} />} />
-        <Stat label="Completed reviews" value={analyses.filter((item) => item.status === 'completed').length} detail={`${analyses.filter((item) => item.status === 'running').length} currently processing`} icon={<FileSearch size={19} />} tone="teal" />
-        <Stat label="Person tracks" value={peopleCount} detail="Across completed clips" icon={<UsersRound size={19} />} tone="amber" />
-        <Stat label="Face candidates" value={reviewedCount} detail="SFace 128-D indexed" icon={<ScanFace size={19} />} tone="red" />
-      </div>
-
-      <CrossCameraFaceReview analyses={analyses} />
-
-      <div className="desk-grid">
+    <div className="simple-desk">
+      <div className="desk-grid simple-desk-main">
         <section className="panel intake-panel">
           <SectionTitle
-            title="Start an investigation"
-            detail="Link one clip to the transaction time."
+            title="Scan a video"
             action={
               <button type="button" className="button button-compact demo-cta" onClick={() => void loadDemo()} disabled={demoBusy}>
-                {demoBusy ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />} Load Demo (2 Clips)
+                {demoBusy ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />} Use sample video
               </button>
             }
           />
           <form className="intake-form" onSubmit={createCase}>
-            <label className="field-label" htmlFor="clip-select">ATM footage</label>
+            <div className="form-row between-row">
+              <label className="field-label" htmlFor="clip-select">CCTV video</label>
+              <button type="button" className="text-button" onClick={() => {
+                const free = cameras.find((camera) => !camera.clips.length);
+                onAddOrChange(free?.id ?? 'ATM-01');
+              }}><Upload size={14} /> Add video</button>
+            </div>
             <div className="select-wrap"><FileVideo2 size={17} /><select id="clip-select" name="clip_id" value={clipId} onChange={(event) => setClipId(event.target.value)} disabled={!clips.length}>
               {clips.length ? clips.map((clip) => <option key={clip.id} value={clip.id}>{clip.cameraId} · {clip.filename}</option>) : <option value="">No clips uploaded</option>}
             </select><ChevronDown size={16} /></div>
-            {!clips.length && <button type="button" className="inline-link" onClick={() => onAddOrChange('ATM-01')}><Upload size={14} /> Add footage or IP Webcam</button>}
-
-            <div className="form-row between-row">
-              <label className="field-label" htmlFor="transaction-time">Transaction time</label>
-              <div className="segmented-control" aria-label="Time format">
-                <button type="button" className={mode === 'clip' ? 'segment-active' : ''} onClick={() => { setMode('clip'); setTime('00:00:04'); }}>Clip time</button>
-                <button type="button" className={mode === 'absolute' ? 'segment-active' : ''} onClick={() => { setMode('absolute'); setTime('2026-11-26T14:20:06'); }}>Bank time</button>
-              </div>
-            </div>
+            <label className="field-label" htmlFor={mode === 'clip' ? 'transaction-time-text' : 'transaction-time'}>{mode === 'clip' ? 'Time in the video' : 'Time on the bank record'}</label>
             {mode === 'clip' ? <div className="time-entry"><Clock3 size={17} /><input id="transaction-time-text" name="transaction_time" type="text" inputMode="numeric" pattern="\d{2,3}:\d{2}:\d{2}" placeholder="HH:MM:SS" value={time} onChange={(event) => setTime(event.target.value)} required /><span>HH:MM:SS</span></div> : <div className="time-entry"><Clock3 size={17} /><input id="transaction-time" name="transaction_time" type="datetime-local" value={time} onChange={(event) => setTime(event.target.value)} required /></div>}
             {mode === 'absolute' && <label className="field-group" htmlFor="clip-start-time"><span className="field-label">CCTV clip start timestamp</span><input id="clip-start-time" name="clip_start_time" type="datetime-local" value={clipStart} onChange={(event) => setClipStart(event.target.value)} required /></label>}
 
+            <details className="desk-scan-options">
+              <summary>Scan options</summary>
+              <div className="simple-desk-options">
+              <div className="segmented-control" aria-label="Time format">
+                <button type="button" className={mode === 'clip' ? 'segment-active' : ''} onClick={() => { if (mode !== 'clip') { setMode('clip'); setTime(''); } }}>Video time</button>
+                <button type="button" className={mode === 'absolute' ? 'segment-active' : ''} onClick={() => { if (mode !== 'absolute') { setMode('absolute'); setTime(''); } }}>Bank time</button>
+              </div>
+              <label className="field-group" htmlFor="desk-scan-mode"><span className="field-label">Scan mode</span><select id="desk-scan-mode" value={quickScan ? 'quick' : 'detailed'} onChange={(event) => setQuickScan(event.target.value === 'quick')}><option value="quick">Quick scan</option><option value="detailed">Detailed scan</option></select></label>
             <div className="form-grid-two">
               <label className="field-group" htmlFor="case-ref"><span className="field-label">Case / FIR Ref <i>optional</i></span><input id="case-ref" name="case_ref" type="text" maxLength={40} placeholder="e.g. FIR-JPR-2026-0412" value={caseRef} onChange={(event) => setCaseRef(event.target.value)} /></label>
               <label className="field-group" htmlFor="window-seconds"><span className="field-label">Search window</span><select id="window-seconds" name="window_seconds" value={windowSeconds} onChange={(event) => setWindowSeconds(Number(event.target.value))}><option value={15}>±15 seconds</option><option value={30}>±30 seconds</option><option value={60}>±60 seconds</option><option value={120}>±2 minutes</option><option value={300}>±5 minutes</option></select></label>
             </div>
             <label className="field-group" htmlFor="txn-ref"><span className="field-label">Bank Transaction Ref / RRN <i>optional</i></span><input id="txn-ref" name="transaction_ref" type="text" maxLength={40} placeholder="e.g. TXN-RJP-8841" value={reference} onChange={(event) => setReference(event.target.value)} /></label>
-            <div className="form-callout"><ShieldCheck size={17} /><span>Frame ranking supports review. It does not identify a person or establish guilt.</span></div>
-            <button className="button button-primary intake-submit" disabled={submitting || !clips.length || !health} type="submit">{submitting ? <LoaderCircle size={17} className="spin" /> : <ScanFace size={17} />}{submitting ? 'Starting local analysis…' : 'Find best face frames'}<ArrowRight size={17} /></button>
+              </div>
+            </details>
+            <p className="desk-scan-note">{quickScan ? 'Quick scan' : 'Detailed scan'} · checks {windowSeconds} seconds before and after this time.</p>
+            <button className="button button-primary intake-submit" disabled={submitting || !clipId || !time || !health} type="submit">{submitting ? <LoaderCircle size={17} className="spin" /> : <ScanFace size={17} />}{submitting ? 'Starting scan…' : 'Scan video'}<ArrowRight size={17} /></button>
           </form>
         </section>
 
+        <section className="panel recent-panel">
+          <SectionTitle title="Recent scans" />
+          {analyses.length ? <ul className="desk-results">
+            {analyses.slice(0, 5).map((item) => <li key={item.id}>
+              <div><strong title={item.clipName}>{item.clipName}</strong>
+                <span>{item.transactionTime} · {item.status === 'completed' ? `${item.candidates.length} face pictures` : item.status === 'failed' ? 'Scan needs attention' : item.status === 'queued' ? 'Waiting to scan' : 'Scanning'}</span>
+              </div>
+              <button type="button" className="button button-outline button-compact" aria-label={`Open scan for ${item.clipName} at ${item.transactionTime}`} onClick={() => onReview(item.id)}>Open <ChevronRight size={14} /></button>
+            </li>)}
+          </ul> : <p className="desk-scan-note">Your scans will appear here.</p>}
+        </section>
+      </div>
+      <details className="desk-disclosure">
+        <summary><Camera size={16} /> Manage camera slots</summary>
         <section className="panel camera-panel">
           <SectionTitle title="Four ATM evidence channels" detail="Add footage / IP Webcam, change clips, or delete per slot" action={<span className="recorded-chip"><span /> {clips.length} CLIPS</span>} />
           <CameraWall cameras={cameras} onAddOrChange={onAddOrChange} onDeleteClip={onDeleteClip} compact />
           <div className="camera-footnote"><LockKeyhole size={14} /> No live bank CCTV connection · no cloud stream proxy</div>
         </section>
-      </div>
-
+      </details>
+      <details className="desk-disclosure">
+        <summary><ScanFace size={16} /> Combine photos from different scans</summary>
+        <CrossCameraFaceReview analyses={analyses} />
+      </details>
+      <details className="desk-disclosure">
+        <summary><FileSpreadsheet size={16} /> Match a bank transactions file</summary>
       <section className="panel journal-panel">
         <SectionTitle
           title="ATM Transaction Journal (EJ / Bank CSV) Matcher"
@@ -1536,22 +1554,15 @@ function CaseDesk({ clips, cameras, analyses, health, events, onAddOrChange, onD
           </div>
         </div>
       </section>
-
-      <div className="lower-grid">
-        <section className="panel recent-panel">
-          <SectionTitle title="Recent investigations" detail="Latest analysis activity" action={<button className="text-button" onClick={() => onReview(analyses[0]?.id || '')} disabled={!analyses.length}>View all <ArrowRight size={14} /></button>} />
-          {analyses.length ? <div className="table-scroll"><table className="data-table"><thead><tr><th>CLIP / CAMERA</th><th>TRANSACTION TIME</th><th>RESULT</th><th>STATUS</th><th /></tr></thead><tbody>
-            {analyses.slice(0, 5).map((item) => <tr key={item.id} onClick={() => onReview(item.id)} className="clickable-row"><td><strong>{item.clipName}</strong><span>{item.caseRef || clips.find((clip) => clip.id === item.clipId)?.cameraId || 'Local clip'}</span></td><td className="mono-data">{item.transactionTime}</td><td>{item.result?.candidateCount ?? '—'} candidate frames</td><td><StatusBadge status={item.status} /></td><td><ChevronRight size={16} /></td></tr>)}
-          </tbody></table></div> : <EmptyLine icon={<History size={18} />} title="No investigation records yet" detail="Upload a clip or click 'Load Demo (2 Clips)' to run the first transaction-time review." />}
-        </section>
-
+      </details>
+      <details className="desk-disclosure">
+        <summary><Activity size={16} /> Recent activity and alerts</summary>
         <section className="panel activity-panel">
           <SectionTitle title="Local activity &amp; alerts" detail="Recent system events" action={<span className="activity-clock"><Activity size={14} /> {events.length} EVENTS</span>} />
           {events.length ? <div className="activity-list">{events.slice(0, 5).map((event) => <div className="activity-item" key={event.id}><span className={`activity-pin ${event.severity === 'warning' || event.severity === 'critical' ? 'pin-amber' : ''}`} /><div><strong>{event.message}</strong><time>{new Date(event.occurredAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</time></div></div>)}</div> : <EmptyLine icon={<Activity size={18} />} title="Activity will appear here" detail="Uploads, analyses and review decisions are recorded locally." />}
         </section>
-      </div>
-      <div className="engine-strip"><div className="engine-left"><span className={`engine-dot ${health ? 'engine-ready' : ''}`} /><strong>LOCAL ANALYSIS ENGINE</strong><span>•</span><span>{health?.models.person || 'Person detector'}</span><span>•</span><span>{health?.models.face || 'Face detector'}</span><span>•</span><span>{health?.models.embedding || 'Embeddings'}</span></div><button className="text-button" onClick={() => window.open('/api/docs', '_blank', 'noopener,noreferrer')}>API docs <ArrowRight size={14} /></button></div>
-    </>
+      </details>
+    </div>
   );
 }
 
@@ -1728,6 +1739,11 @@ function Review({ analysisId, analysisSummary, canAnchor, onOpenSearch, onToast,
   }, [analysisId, record?.cameraId, record?.status]);
 
   const selected = record?.candidates.find((candidate) => candidate.id === selectedId) || record?.candidates[0];
+  const trackFrames = selected && selected.trackId > 0 ? record?.candidates.filter(
+    (candidate) => candidate.trackId === selected.trackId && candidate.reviewStatus !== 'rejected',
+  ) ?? [] : [];
+  const markedTrackFrames = trackFrames.filter((candidate) => candidate.reviewStatus === 'selected');
+  const pictureFrames = markedTrackFrames.length ? markedTrackFrames : trackFrames;
   useEffect(() => { if (selected) setNote(selected.note || ''); }, [selected?.id]);
 
   const mark = async (status: Candidate['reviewStatus']) => {
@@ -1807,7 +1823,7 @@ function Review({ analysisId, analysisSummary, canAnchor, onOpenSearch, onToast,
 
   return <>
     <div className="review-context-bar"><div className="context-icon"><FileVideo2 size={18} /></div><div><strong>{active?.clipName || 'Loading clip record…'}</strong><span>{active?.caseRef ? `${active.caseRef} · ` : ''}{active?.transactionRef || 'No transaction reference'} · {active?.timeMode === 'absolute' ? 'Bank timestamp' : 'Clip-relative time'} {active?.transactionTime}</span></div><div className="context-window"><Clock3 size={15} /> ±{active?.windowSeconds || 0}s window</div><StatusBadge status={record?.status || active?.status || 'running'} />{record?.status === 'completed' && <><a className="button button-outline button-compact" href={`/api/evidence/${record.id}/manifest.json`} download><FileCode2 size={15} /> Manifest</a><a className="button button-outline button-compact" href={`/api/evidence/${record.id}/bsa63.pdf`} download><BadgeCheck size={15} /> BSA Sec 63</a><a className="button button-outline button-compact evidence-download" href={`/api/evidence/${record.id}.pdf`} download><Download size={15} /> PDF</a><a className="button button-primary button-compact" href={`/api/evidence/${record.id}/bundle.zip`} download><HardDrive size={15} /> Case Bundle (.zip)</a></>}</div>
-    {record?.status === 'running' && <div className="processing-banner"><LoaderCircle size={18} className="spin" /><div><strong>Reviewing the transaction window locally</strong><span>Detecting people, checking occlusion/shoulder-surfing, and indexing SFace 128-D embeddings.</span></div><span className="process-time">ANALYSIS RUNNING</span></div>}
+    {record && (record.status === 'queued' || record.status === 'running') && <div className="processing-banner"><LoaderCircle size={18} className="spin" /><div><strong>{record.status === 'queued' ? 'Waiting for the previous scan' : 'Scanning the transaction window'}</strong><span>{record.status === 'queued' ? 'This scan will start automatically.' : `${record.result.sampledFrames ?? 0} frames checked`}</span></div><span className="process-time">{record.status === 'queued' ? 'QUEUED' : `${record.result.progressPercent ?? 0}%`}</span></div>}
     {record?.status === 'failed' && <div className="error-banner"><AlertCircle size={18} /><div><strong>Analysis could not complete</strong><span>{record.error}</span></div></div>}
     {canAnchor && record?.status === 'completed' && <button type="button" className="button button-outline button-compact" disabled={anchoring} onClick={() => void anchorEvidence()}><Fingerprint size={15} />{anchoring ? 'Submitting fingerprint…' : 'Anchor manifest on blockchain'}</button>}
     {record?.status === 'completed' && <button type="button" className="button button-outline button-compact" onClick={() => characteristicsRef.current?.focus()}><Eye size={15} /> Physical characteristics</button>}
@@ -1869,6 +1885,8 @@ function Review({ analysisId, analysisSummary, canAnchor, onOpenSearch, onToast,
             )}
             <div className="selected-image"><img style={{ filter: `brightness(${brightness}%) contrast(${contrast}%)` }} src={showEnhanced ? selected.enhancedUrl : selected.imageUrl} alt={showEnhanced ? 'Enhanced candidate face crop' : 'Selected candidate face crop'} /><span className="selected-score">{Math.round(selected.score)}<small> QUALITY</small></span></div>
             <button className="text-button frame-link" onClick={() => inspectSourceAt(selected.time)}><Play size={14} /> Find this time in clip <span>{selected.timeLabel}</span></button>
+            {record && pictureFrames.length > 0 && <TrackFacePicture
+              key={pictureFrames.map((frame) => frame.id).join(',')} analysis={record} frames={pictureFrames} />}
             <QualityBars metrics={selected.metrics} />
             <div className="review-flags"><strong>Reliability flags</strong>{selected.flags.length ? selected.flags.map((flag) => <span className="flag-chip" key={flag}><AlertCircle size={13} />{flag}</span>) : <span className="clear-flag"><Check size={13} /> No occlusion or quality flags</span>}</div>
             <label className="review-note" htmlFor="investigator-note"><span>Investigator note</span><textarea id="investigator-note" name="note" value={note} maxLength={500} onChange={(event) => setNote(event.target.value)} placeholder="Add an observation or comparison note…" /></label>
