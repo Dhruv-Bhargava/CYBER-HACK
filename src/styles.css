@@ -122,6 +122,16 @@ code, .hash-code, .mono-data, .topbar-clock strong, .candidate-card-meta, .simil
   padding: 1px 7px; border: 1px solid rgba(255,255,255,.18); border-radius: 20px;
   color: #e4ebf0; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
 }
+.more-nav { position: relative; }
+.more-nav > summary { height: 36px; display: inline-flex; align-items: center; gap: 6px; padding: 0 11px; border: 1px solid rgba(255,255,255,.16); border-radius: 6px; color: #d6e0e6; cursor: pointer; font-size: 12px; font-weight: 600; list-style: none; }
+.more-nav > summary::-webkit-details-marker { display: none; }
+.more-nav[open] > summary, .more-nav > summary:hover { background: rgba(255,255,255,.1); }
+.more-nav-list { position: absolute; z-index: 40; top: calc(100% + 6px); right: 0; display: grid; min-width: 200px; padding: 6px; border: 1px solid #d5dfe4; border-radius: 8px; background: white; box-shadow: 0 12px 28px rgba(10,30,44,.2); }
+.more-nav-list .nav-item { width: 100%; justify-content: flex-start; color: var(--ink); }
+.more-nav-list .nav-item:hover { color: var(--ink); background: #f1f5f6; }
+.more-nav-list .nav-item.nav-active { color: white; background: var(--navy-raised); }
+.more-nav-list a { padding: 8px 10px; border-radius: 5px; color: var(--ink); text-decoration: none; font-size: 12px; }
+.more-nav-list a:hover { background: #f1f5f6; }
 .nav-vault-pill {
   display: inline-flex; align-items: center; gap: 7px; color: #b7c6d1; font-size: 11px; font-weight: 500; white-space: nowrap;
 }
@@ -180,6 +190,23 @@ code, .hash-code, .mono-data, .topbar-clock strong, .candidate-card-meta, .simil
 .stat-text > small { grid-column: 1 / -1; margin-top: 5px; color: #687885; font-size: 11.5px; line-height: 1.3; }
 
 .desk-grid { display: grid; grid-template-columns: minmax(340px, .86fr) minmax(500px, 1.4fr); gap: 16px; margin-top: 16px; }
+.simple-desk-main { grid-template-columns: minmax(320px, .8fr) minmax(360px, 1.2fr); align-items: start; }
+.simple-desk { display: grid; gap: 12px; }
+.simple-desk .panel { margin-top: 0; }
+.simple-desk .intake-panel, .simple-desk .recent-panel { padding: 20px; }
+.simple-desk-options { display: grid; gap: 12px; padding-top: 10px; }
+.desk-scan-options > summary, .desk-disclosure > summary { display: flex; align-items: center; gap: 8px; padding: 11px 14px; border: 1px solid var(--line-strong); border-radius: 7px; color: #29475d; background: #fff; cursor: pointer; font-weight: 600; list-style: none; }
+.desk-scan-options > summary::-webkit-details-marker, .desk-disclosure > summary::-webkit-details-marker { display: none; }
+.desk-scan-options[open] > summary, .desk-disclosure[open] > summary { border-radius: 7px 7px 0 0; }
+.desk-disclosure > summary::after { content: 'Show'; margin-left: auto; color: var(--ink-muted); font-size: 12px; font-weight: 500; }
+.desk-disclosure[open] > summary::after { content: 'Hide'; }
+.desk-disclosure .panel { margin-top: 0; border-top: 0; border-radius: 0 0 7px 7px; }
+.desk-disclosure > :not(summary) { margin-top: 0; }
+.simple-desk .desk-results { list-style: none; padding: 0; margin: 0; }
+.simple-desk .desk-results li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.simple-desk .desk-results li:last-child { border-bottom: 0; }
+.simple-desk .desk-results li > div { display: grid; gap: 3px; min-width: 0; }
+.simple-desk .desk-results strong, .simple-desk .desk-results span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel { min-width: 0; border: 1px solid #dce2e4; border-radius: 8px; background: var(--paper); box-shadow: var(--shadow); }
 .intake-panel, .camera-panel, .recent-panel, .activity-panel, .library-panel, .library-files, .candidate-panel, .selected-panel, .clip-player-panel, .timeline-panel, .search-source-panel, .search-results-panel, .report-panel, .report-events, .audit-panel { padding: 18px; }
 .section-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
@@ -726,6 +753,7 @@ code, .hash-code, .mono-data, .topbar-clock strong, .candidate-card-meta, .simil
   .wall-split { grid-template-columns: 1fr; }
   .wall-telemetry-col { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .desk-grid { grid-template-columns: 1fr; }
+  .simple-desk-main { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 960px) {
   .top-nav-inner { padding: 0 18px; }
