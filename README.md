@@ -2,6 +2,8 @@
 
 The advanced dashboard opens at `/`. The simple Hinglish case path is at `/guide`: **Login → Naya case → Video upload → File check → Transaction → Scan → Person chunein → Best frames → Dusri clips → Evidence sheet**. Each guide screen has one main task. The specialist workspace also remains at `/legacy?tab=desk`, and the security portal at `/security-portal`.
 
+Optional AI illustration: add `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` to an ignored local `.env`, then start with `start-tool.ps1`. In person review, an officer can select 2–4 frames from one track, confirm they show the same person, and explicitly consent to sending those face crops to Cloudflare Workers AI FLUX.2 [dev]. The output is visibly marked **AI GENERATED - NOT CCTV EVIDENCE**. Generated side profiles are guesses; original frames remain separate, and this illustration is not used for matching or evidence-sheet export. Without cloud configuration, local review still works.
+
 **Windows quick start** from PowerShell in this repository:
 
 ```powershell

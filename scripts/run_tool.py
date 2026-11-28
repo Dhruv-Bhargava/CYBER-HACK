@@ -25,6 +25,21 @@ SERVICES = (
 )
 
 
+def local_env() -> dict[str, str]:
+    """Load local secrets for child services without exposing them to the browser build."""
+    values: dict[str, str] = {}
+    path = ROOT / ".env"
+    if path.is_file():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if not line or line.lstrip().startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key = key.strip()
+            if key.isidentifier():
+                values[key] = value.strip().strip('"').strip("'")
+    return values
+
+
 def port_busy(port: int) -> bool:
     with socket.socket() as sock:
         sock.settimeout(0.3)
@@ -201,6 +216,8 @@ def main() -> int:
 
     LOG_DIR.mkdir(exist_ok=True)
     env = os.environ.copy()
+    for key, value in local_env().items():
+        env.setdefault(key, value)
     env["PYTHONPATH"] = str(ROOT) + os.pathsep + env.get("PYTHONPATH", "")
     env["DRISHTI_FRONTEND_PORT"] = "5175"
     env["DRISHTI_BACKEND_PORT"] = "8000"
