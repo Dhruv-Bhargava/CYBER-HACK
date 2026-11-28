@@ -506,11 +506,14 @@ def run_analysis(analysis_id: str) -> None:
                     face = roi[cy1:cy2, cx1:cx2]
                     if face.size == 0:
                         continue
+                    detected_face = roi[max(0, fy):min(roi.shape[0], fy + fh), max(0, fx):min(roi.shape[1], fx + fw)]
+                    if detected_face.size == 0:
+                        continue
                     left_eye_x, right_eye_x = float(face_row[4]), float(face_row[6])
                     nose_x = float(face_row[8])
                     eye_mid = (left_eye_x + right_eye_x) / 2
                     yaw = (nose_x - eye_mid) / max(fw, 1)
-                    score, metrics, flags = _occlusion_and_quality(roi, face_row, face, confidence, yaw)
+                    score, metrics, flags = _occlusion_and_quality(roi, face_row, detected_face, confidence, yaw)
                     if at_terminal:
                         score = min(100.0, round(score + 4.0, 1))
                     descriptor, embedding_type = _extract_embedding(roi, face_row, face)
