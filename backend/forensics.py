@@ -154,17 +154,21 @@ def enhance_face_crop(face_bgr: np.ndarray, label: bool = True, fused: bool = Fa
     if face_bgr is None or face_bgr.size == 0:
         raise ValueError("Empty face image.")
     h, w = face_bgr.shape[:2]
-    target_w = max(w * 2, 224)
-    target_h = max(h * 2, 224)
-    upscaled = cv2.resize(face_bgr, (target_w, target_h), interpolation=cv2.INTER_LANCZOS4)
-    denoised = cv2.bilateralFilter(upscaled, d=5, sigmaColor=28, sigmaSpace=28)
+    # Uniform scaling preserves facial geometry; independent width/height targets
+    # distort narrow CCTV face crops when one dimension is below 224 px.
+    scale = max(2.0, 224.0 / max(h, w))
+    target_w = max(1, int(round(w * scale)))
+    target_h = max(1, int(round(h * scale)))
+    upscaled = cv2.resize(face_bgr, (target_w, target_h), interpolation=cv2.INTER_CUBIC)
+    # Conservative denoise and local contrast preserve real edges and skin texture.
+    denoised = cv2.bilateralFilter(upscaled, d=5, sigmaColor=16, sigmaSpace=16)
     lab = cv2.cvtColor(denoised, cv2.COLOR_BGR2LAB)
     l_chan, a_chan, b_chan = cv2.split(lab)
-    clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(4, 4))
+    clahe = cv2.createCLAHE(clipLimit=1.35, tileGridSize=(6, 6))
     l_enh = clahe.apply(l_chan)
     merged = cv2.cvtColor(cv2.merge([l_enh, a_chan, b_chan]), cv2.COLOR_LAB2BGR)
     blurred = cv2.GaussianBlur(merged, (0, 0), sigmaX=1.2)
-    sharpened = cv2.addWeighted(merged, 1.38, blurred, -0.38, 0)
+    sharpened = cv2.addWeighted(merged, 1.14, blurred, -0.14, 0)
     return label_enhanced_crop(sharpened, fused) if label else sharpened
 
 

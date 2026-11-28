@@ -373,10 +373,10 @@ function PortalWorkspace({ user, onUserUpdate, onSignOut, toast, onToast }: {
         <div className="top-nav-inner">
           <div className="top-utility-row">
             <div className="brand-lockup">
-              <div className="brand-emblem sec-emblem"><ShieldAlert size={21} /></div>
+              <img className="brand-logo" src="/assets/drishti-logo-original.png" alt="Drishti" />
               <div>
-                <strong>DRISHTI · SECURITY &amp; ESCALATION PORTAL</strong>
-                <span>{ROLE_LABELS[user.role]} · API BRIDGED TO DRISHTI AI</span>
+                <strong>Drishti</strong>
+                <span>Security &amp; alerts · {ROLE_LABELS[user.role]}</span>
               </div>
             </div>
             <div className="top-utility-right">

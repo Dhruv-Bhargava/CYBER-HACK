@@ -1114,10 +1114,11 @@ def enhance_confirmed_faces(payload: FaceFusionRequest) -> JSONResponse:
             if len(times) < 4:
                 continue
             composite_quality = quality(composite, detector, geometry)
-            if composite_quality["score"] >= score["score"]:
-                image, used, nearby_times = composite, [index], times
-                output_quality, fallback = composite_quality, None
-                break
+            if composite_quality["score"] < scores[0]["score"]:
+                continue
+            image, used, nearby_times = composite, [index], times
+            output_quality, fallback = composite_quality, None
+            break
     fused = not fallback
     if fused:
         image = forensics.label_enhanced_crop(image, fused=True)
@@ -1544,7 +1545,7 @@ def review_candidate(candidate_id: str, payload: ReviewRequest) -> dict:
 def search_candidate(payload: SearchRequest) -> dict:
     query = _candidate_or_404(payload.candidate_id)
     target = store.json_load(query["descriptor_json"], [])
-    if not target:
+    if len(target) != 128:
         raise HTTPException(422, "This candidate has no searchable descriptor.")
     with store.connect() as db:
         rows = db.execute(
@@ -1560,7 +1561,7 @@ def search_candidate(payload: SearchRequest) -> dict:
         if score is not None and score >= payload.threshold:
             matches.append({**_public_candidate(candidate), "similarity": round(score * 100, 1), "filename": candidate["filename"]})
     matches.sort(key=lambda item: item["similarity"], reverse=True)
-    method = "SFace 128-D face embedding cosine similarity" if len(target) == 128 else "Local grayscale histogram similarity"
+    method = "SFace 128-D face embedding cosine similarity" if len(target) == 128 else "Unavailable identity embedding"
     with store.connect() as db:
         store.append_audit(
             db,
@@ -1571,7 +1572,7 @@ def search_candidate(payload: SearchRequest) -> dict:
         )
     return {
         "queryCandidateId": query["id"],
-        "embeddingType": "sface_128d" if len(target) == 128 else "hist_32",
+        "embeddingType": "sface_128d" if len(target) == 128 else "unavailable",
         "matches": matches[: payload.limit],
         "notice": f"{method}. Results are review candidates only — not identity verification or guilt confirmation.",
     }
@@ -2825,7 +2826,7 @@ def _render_evidence_pdf_bytes(analysis_id: str) -> bytes:
             y -= 12
         y -= 6
 
-    for index, candidate in enumerate(record["candidates"][:8], start=1):
+    for candidate in record["candidates"][:8]:
         if y < 140:
             pdf.showPage()
             y = page_h - 55
@@ -2834,7 +2835,7 @@ def _render_evidence_pdf_bytes(analysis_id: str) -> bytes:
             pdf.drawImage(ImageReader(str(image_path)), 42, y - 82, width=76, height=76, preserveAspectRatio=True, anchor="c", mask="auto")
         pdf.setFillColor(navy)
         pdf.setFont("Helvetica-Bold", 11)
-        pdf.drawString(132, y - 10, f"Candidate {index}  •  Track {candidate['trackId']}  •  {candidate['timeLabel']}")
+        pdf.drawString(132, y - 10, f"Track {candidate['trackId']}  •  {candidate['timeLabel']}  •  Ref {candidate['id'][:12]}")
         pdf.setFont("Helvetica", 9)
         pdf.setFillColor(colors.HexColor("#48586a"))
         metrics = candidate["metrics"]
@@ -3025,16 +3026,17 @@ def evidence_bundle_zip(analysis_id: str, request: Request, include_original: bo
                     zf.writestr(f"incidents/{incident_id}.jpg", contents)
                 else:
                     missing_incidents.append(incident_id)
-        for idx, cr in enumerate(cand_rows, start=1):
+        for cr in cand_rows:
             p = Path(cr["image_path"])
             if p.is_file():
-                zf.write(p, f"candidates/{idx:02d}-track{cr['track_id']}-raw.jpg")
+                safe_candidate_id = re.sub(r"[^a-zA-Z0-9-]", "", cr["id"])[:24]
+                zf.write(p, f"candidates/{safe_candidate_id}-track{cr['track_id']}-raw.jpg")
                 crop_bgr = cv2.imread(str(p))
                 if crop_bgr is not None:
                     enh = forensics.enhance_face_crop(crop_bgr)
                     ok_e, jpg_e = cv2.imencode(".jpg", enh, [cv2.IMWRITE_JPEG_QUALITY, 94])
                     if ok_e:
-                        zf.writestr(f"candidates/{idx:02d}-track{cr['track_id']}-enhanced-labelled.jpg", jpg_e.tobytes())
+                        zf.writestr(f"candidates/{safe_candidate_id}-track{cr['track_id']}-enhanced-labelled.jpg", jpg_e.tobytes())
         # Add DPDP bystander-redacted frame for top candidate if clip available
         if cand_rows:
             top = cand_rows[0]

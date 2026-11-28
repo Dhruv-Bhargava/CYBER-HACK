@@ -2,38 +2,38 @@
 name: Drishti ATM Forensic Review
 description: Local-first ATM video evidence review for transaction-linked investigation.
 colors:
-  navy-deep: "#0c2236"
-  navy: "#112b43"
-  navy-raised: "#1b3c58"
-  sand: "#f1f0eb"
+  navy-deep: "#061b3b"
+  navy: "#0a2548"
+  navy-raised: "#183b5c"
+  sand: "#fafaf8"
   paper: "#ffffff"
   ink: "#1d2d3b"
   ink-soft: "#536575"
   line: "#dfe3e5"
-  amber: "#bd7d2d"
-  amber-soft: "#f6ecd9"
+  amber: "#f8b443"
+  amber-soft: "#fce9c5"
   teal: "#197b72"
   teal-soft: "#e0f2ee"
   red: "#b64e45"
   red-soft: "#f9e9e6"
 typography:
   body:
-    fontFamily: "IBM Plex Sans, sans-serif"
-    fontSize: "12px"
+    fontFamily: "Noto Sans, Noto Sans Devanagari, sans-serif"
+    fontSize: "16px"
     fontWeight: 400
-    lineHeight: 1.45
+    lineHeight: 1.5
   title:
-    fontFamily: "IBM Plex Sans, sans-serif"
-    fontSize: "25px"
+    fontFamily: "Noto Sans, Noto Sans Devanagari, sans-serif"
+    fontSize: "40px"
     fontWeight: 600
     lineHeight: 1.15
     letterSpacing: "-0.025em"
   label:
-    fontFamily: "IBM Plex Sans, sans-serif"
-    fontSize: "9px"
+    fontFamily: "Noto Sans, Noto Sans Devanagari, sans-serif"
+    fontSize: "15px"
     fontWeight: 700
     lineHeight: 1.2
-    letterSpacing: "0.13em"
+    letterSpacing: "0.02em"
   record:
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace"
     fontSize: "9px"
@@ -51,12 +51,12 @@ spacing:
   xl: "34px"
 components:
   button-primary:
-    backgroundColor: "{colors.navy}"
-    textColor: "{colors.paper}"
+    backgroundColor: "{colors.amber}"
+    textColor: "{colors.navy-deep}"
     typography: "{typography.body}"
     rounded: "{rounded.sm}"
     padding: "0 12px"
-    height: "36px"
+    height: "44px"
   button-outline:
     backgroundColor: "{colors.paper}"
     textColor: "#324858"
@@ -113,7 +113,7 @@ The palette pairs deep institutional blue with warm neutral surfaces; amber sign
 **Body Font:** IBM Plex Sans (with sans-serif fallback)  
 **Label/Mono Font:** IBM Plex Sans for labels; system monospace for hashes and machine records.
 
-**Character:** A practical, neutral sans keeps the interface readable under dense information. Tabular numerals and compact uppercase labels make times and statuses easy to scan.
+**Character:** A plain, open sans keeps the interface easy to read in English and Hindi. Large headings and controls make the next step clear; tabular numerals keep times easy to scan.
 
 ### Hierarchy
 - **Headline** (600, 25px, 1.15): Main workspace title.

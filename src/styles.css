@@ -2,6 +2,10 @@
 @import '@fontsource/ibm-plex-sans/500.css';
 @import '@fontsource/ibm-plex-sans/600.css';
 @import '@fontsource/ibm-plex-sans/700.css';
+@import '@fontsource/noto-sans/400.css';
+@import '@fontsource/noto-sans/700.css';
+@import '@fontsource/noto-sans-devanagari/400.css';
+@import '@fontsource/noto-sans-devanagari/700.css';
 @import '@fontsource/ibm-plex-mono/400.css';
 @import '@fontsource/ibm-plex-mono/500.css';
 @import '@fontsource/ibm-plex-mono/600.css';
@@ -745,6 +749,86 @@ code, .hash-code, .mono-data, .topbar-clock strong, .candidate-card-meta, .simil
 .security-disclaimer { display: flex; gap: 9px; border-radius: 7px; padding: 13px; background: #ecefef; color: #5b6a70; font-size: 12.5px; line-height: 1.5; }
 .security-disclaimer svg { flex: 0 0 auto; margin-top: 2px; }
 
+/* Shared visual language from the step-by-step review screen. */
+:root {
+  font-family: 'Noto Sans', 'Noto Sans Devanagari', sans-serif;
+  font-size: 16px;
+  background: #fafaf8;
+  --ink: #172a40;
+  --ink-soft: #4c6070;
+  --ink-muted: #566a78;
+  --navy: #061b3b;
+  --navy-deep: #061b3b;
+  --navy-raised: #183b5c;
+  --sand: #fafaf8;
+  --amber: #ad7019;
+  --amber-soft: #fce9c5;
+}
+body { font-size: 16px; line-height: 1.5; }
+button, input, select, textarea { font: inherit; }
+.top-nav-shell { background: #061b3b; }
+.brand-logo { display: block; width: 54px; height: 54px; flex: 0 0 auto; object-fit: contain; border-radius: 6px; background: #fff; }
+.brand-lockup { gap: 13px; }
+.brand-lockup strong { font-size: 21px; letter-spacing: .01em; }
+.brand-lockup span { font-size: 12px; letter-spacing: .04em; }
+.language-switch { display: flex; align-items: center; gap: 8px; color: #dbe5ee; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.language-switch select, .guided-language select { min-height: 40px; width: auto; max-width: 235px; padding: 0 10px; border: 1px solid #8191a9; border-radius: 7px; color: #fff; background: #102b4c; font-size: 14px; }
+.page-heading h1 { font-size: clamp(32px, 3.2vw, 42px); line-height: 1.14; }
+.page-heading p { max-width: 72ch; font-size: 16px; line-height: 1.55; }
+.nav-item { font-size: 14px; }
+.main-nav { gap: 7px; }
+.button { min-height: 42px; font-size: 15px; }
+.button-primary { color: #061b3b; background: #f8b443; border-color: #d9982d; }
+.button-primary:hover:not(:disabled) { color: #061b3b; background: #fbc567; border-color: #c88720; }
+.section-title h2 { font-size: 19px; }
+.section-title p { font-size: 14px; }
+.field-label { font-size: 15px; }
+.field-group > input, .field-group > select, .select-wrap, .time-entry { min-height: 46px; font-size: 16px; }
+.select-wrap select, .time-entry input { font-size: 16px; }
+.panel { border-radius: 10px; box-shadow: 0 2px 8px rgba(16,37,54,.035); }
+.page-wrap { background: #fafaf8; }
+.auth-brand .brand-logo, .auth-mobile-brand .brand-logo { width: 58px; height: 58px; }
+.more-nav-list .nav-item.nav-active { color: #061b3b; background: #fce9c5; }
+.more-nav-list .nav-item.nav-active svg { color: #8a570e; }
+@media (max-width: 960px) {
+  .language-switch { margin: 4px 0; }
+  .mobile-drawer .more-nav { width: 100%; }
+  .mobile-drawer .more-nav-list { position: static; margin-top: 5px; }
+}
+@media (max-width: 680px) {
+  .brand-logo { width: 46px; height: 46px; }
+  .language-switch > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+  .language-switch select { max-width: 180px; min-height: 36px; font-size: 12px; }
+  .page-heading h1 { font-size: 32px; }
+  .section-title h2 { font-size: 18px; }
+}
+.auth-screen { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); background: #fafaf8; }
+.auth-side-art { display: flex; min-height: 76px; flex-direction: row; align-items: center; padding: 10px 32px; background: #061b3b; }
+.auth-side-art::after, .auth-art-copy, .auth-art-foot { display: none; }
+.auth-brand strong { font-size: 22px; letter-spacing: .01em; }
+.auth-brand span { color: #d5e0ea; font-size: 13px; letter-spacing: .03em; }
+.auth-panel { padding: 42px 24px; }
+.auth-card { width: min(100%, 520px); padding: 30px; border: 1px solid #d9e2e7; border-radius: 12px; background: #fff; box-shadow: 0 2px 8px rgba(16,37,54,.035); }
+.login-language-options { display:flex; gap:8px; margin:0 0 22px; }
+.login-language-options button { flex:1; min-height:44px; border:1px solid #cbd5df; border-radius:8px; background:#fff; color:#17314d; font:600 15px inherit; cursor:pointer; }
+.login-language-options button[aria-pressed="true"] { border-color:#b47a18; background:#fff2d5; color:#17314d; box-shadow:inset 0 0 0 1px #b47a18; }
+.auth-card > .auth-kicker { display: none; }
+.auth-card h2 { margin: 0 0 10px; font-size: 34px; letter-spacing: -.02em; }
+.auth-description { margin-bottom: 26px; font-size: 16px; }
+.auth-form label { font-size: 16px; }
+.auth-form input { min-height: 50px; font-size: 16px; }
+.auth-local-footer { font-size: 13px; }
+@media (max-width: 680px) {
+  .auth-side-art { min-height: 68px; padding: 8px 16px; }
+  .auth-brand .brand-logo { width: 48px; height: 48px; }
+  .auth-brand strong { font-size: 19px; }
+  .auth-brand span { font-size: 11px; }
+  .auth-panel { padding: 24px 16px; }
+  .auth-card { padding: 22px 18px; }
+  .auth-card h2 { font-size: 30px; }
+  .auth-local-footer { flex-wrap: wrap; }
+}
+
 /* Responsive Breakpoints */
 @media (max-width: 1520px) {
   .nav-vault-pill { display: none; }
@@ -786,7 +870,8 @@ code, .hash-code, .mono-data, .topbar-clock strong, .candidate-card-meta, .simil
   .wall-grid, .camera-grid, .candidate-grid, .face-capture-strip { grid-template-columns: 1fr; }
   .form-grid-two { grid-template-columns: 1fr; }
   .auth-screen { grid-template-columns: 1fr; }
-  .auth-side-art { display: none; }
+  .auth-side-art { display: flex; min-height:68px; flex-direction:row; align-items:center; padding:8px 16px; background:#061b3b; }
+  .auth-side-art::after, .auth-art-copy, .auth-art-foot { display:none; }
   .auth-mobile-brand { display: flex; margin: 0 auto 28px; }
 }
 @media (prefers-reduced-motion: reduce) {
