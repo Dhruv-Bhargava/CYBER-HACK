@@ -94,7 +94,9 @@ def run(crops: list[np.ndarray], report: Callable[[str, str], None],
             }},
         )
         try:
-            page = context.pages[0] if context.pages else context.new_page()
+            page = next((tab for tab in context.pages if tab.url.startswith("https://gemini.google.com/")), None)
+            if page is None:
+                page = context.new_page()
             page.goto(GEMINI_URL, wait_until="domcontentloaded", timeout=30000)
             report("login", "Gemini browser mein sign in karein. Phir Gemini tab par wapas aayein.")
             deadline = time.monotonic() + 300
