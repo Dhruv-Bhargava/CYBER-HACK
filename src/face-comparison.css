@@ -39,4 +39,9 @@
 .gemini-frame-selects { display: flex; flex-wrap: wrap; gap: .75rem; margin: .75rem 0; }
 .gemini-frame-selects label { display: grid; gap: .3rem; min-width: 180px; }
 .gemini-frame-selects select { min-height: 40px; max-width: 100%; }
+.gemini-frame-choice { display: grid; gap: .4rem; width: 180px; padding: .5rem; border: 1px solid #b9c8d1; border-radius: 6px; }
+.gemini-frame-choice img { width: 100%; height: 120px; object-fit: contain; background: #112b43; }
+.gemini-frame-choice button { justify-self: start; }
+.gemini-handoff-steps { margin: 1rem 0; padding: 1rem; border: 1px solid #b9c8d1; border-radius: 6px; }
+.gemini-handoff-steps textarea { width: 100%; resize: vertical; }
 .gemini-manual-import { display: grid; gap: .4rem; margin: .8rem 0; }

@@ -88,13 +88,8 @@ export type AiIllustration = {
   model: string;
 };
 
-export type GeminiBrowserJob = {
-  jobId: string;
-  stage: 'opening' | 'login' | 'uploading' | 'generating' | 'manual_result' | 'completed' | 'failed';
-  message?: string;
-  imageUrl?: string;
-  label?: string;
-};
+export type GeminiHandoff = { opened: boolean; prompt: string; sourceCandidateIds: string[] };
+export type GeminiImportedImage = { imageUrl: string; label: string; sourceCandidateIds: string[]; sourceVerified: false };
 
 export type FaceVisibility = 'visible' | 'covered' | 'unavailable';
 export type FootageObservation = {
@@ -409,12 +404,17 @@ function uploadRequest(file: File, cameraId: string, replaceClipId: string, onPr
 }
 
 export const api = {
-  startGeminiBrowser: (candidateIds: string[]) => request<GeminiBrowserJob>('/gemini-browser/jobs', {
+  openGeminiHandoff: (candidateIds: string[]) => request<GeminiHandoff>('/gemini-handoff/open', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ candidate_ids: candidateIds, same_person_confirmed: true, gemini_transfer_confirmed: true }),
   }),
-  geminiBrowserJob: (jobId: string) => request<GeminiBrowserJob>(`/gemini-browser/jobs/${jobId}`),
-  importGeminiImage: (jobId: string, file: File) => request<{ accepted: boolean }>(`/gemini-browser/jobs/${jobId}/image`, {
+  startGeminiAutomation: (candidateIds: string[]) => request<{ jobId: string; stage: string; browser: string }>('/gemini-automation/jobs', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ candidate_ids: candidateIds, same_person_confirmed: true, gemini_transfer_confirmed: true }),
+  }),
+  getGeminiAutomation: (jobId: string) => request<{ jobId: string; stage: string; message: string; imageUrl?: string; label?: string }>(`/gemini-automation/jobs/${jobId}`),
+  geminiFramesZipUrl: (candidateIds: string[]) => `/api/gemini-handoff/frames.zip?${new URLSearchParams(candidateIds.map((id) => ['candidate_ids', id])).toString()}`,
+  importGeminiImage: (candidateIds: string[], file: File) => request<GeminiImportedImage>(`/gemini-handoff/image?${new URLSearchParams(candidateIds.map((id) => ['candidate_ids', id])).toString()}`, {
     method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
   }),
   generateAiIllustration: (candidateIds: string[]) => request<AiIllustration>('/face-illustration', {
