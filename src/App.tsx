@@ -1,3 +1,5 @@
+import LoginHeadline from './LoginHeadline';
+import Logo from './Logo';
 import CrossCameraFaceReview, { TrackFacePicture } from './FaceEnhancement';
 import { ChangeEvent, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -63,7 +65,7 @@ function App() {
   const signOut = async () => {
     try { await api.authLogout(); } finally { setUser(null); }
   };
-  if (authLoading) return <div className="auth-loading"><div className="brand-emblem"><ScanFace size={22} /></div><strong>DRISHTI</strong><span>Checking local access…</span></div>;
+  if (authLoading) return <div className="auth-loading"><Logo /><strong>DRISHTI</strong><span>Checking local access…</span></div>;
   if (!user) return <AuthPortal setupRequired={setupRequired} language={loginLanguage} onLanguageChange={(language) => { setLoginLanguage(language); localStorage.setItem('drishti-login-language', language); }} onAuthenticated={(account) => { setSetupRequired(false); setUser(account); }} />;
   return <Workspace user={user} onSignOut={signOut} />;
 }
@@ -222,7 +224,7 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
           <div className="top-utility-row">
             <div className="brand-lockup">
               <button className="icon-button menu-toggle" aria-label="Open navigation" onClick={() => setSmallNavOpen(true)}><Menu size={20} /></button>
-              <img className="brand-logo" src="/assets/drishti-logo-original.png" alt="Drishti" />
+              <Logo tone="light" />
               <div><strong>Drishti</strong><span>ATM video review</span></div>
             </div>
 
@@ -246,7 +248,7 @@ function Workspace({ user, onSignOut }: { user: AuthUser; onSignOut: () => Promi
 
       <aside className={`mobile-drawer ${smallNavOpen ? 'mobile-drawer-open' : ''}`}>
         <div className="form-row">
-          <div className="brand-lockup"><div className="brand-emblem"><ScanFace size={18} /></div><div><strong>DRISHTI</strong><span>PS04 COMMAND</span></div></div>
+          <div className="brand-lockup"><Logo tone="light" /><div><strong>DRISHTI</strong><span>PS04 COMMAND</span></div></div>
           <button className="icon-button" aria-label="Close navigation" onClick={() => setSmallNavOpen(false)}><X size={18} /></button>
         </div>
         {navButtons}
@@ -1116,7 +1118,28 @@ type LoginLanguage = 'hi' | 'en' | 'hinglish';
 const loginCopy = {
   hi: { access: 'अधिकृत प्रवेश', setupAccess: 'पहला व्यवस्थापक खाता', welcome: 'फिर से स्वागत है', setupHeading: 'इस जगह को सुरक्षित करें', requestHeading: 'खाते के लिए अनुरोध करें', description: 'आगे बढ़ने के लिए अपने स्थानीय अन्वेषक खाते से लॉगिन करें।', setupDescription: 'पहला व्यवस्थापक खाता बनाएँ। इससे आगे के अन्वेषकों को मंज़ूरी दी जा सकेगी।', requestDescription: 'नए खाते को केस देखने से पहले व्यवस्थापक की मंज़ूरी चाहिए।', name: 'पूरा नाम', namePlaceholder: 'अन्वेषक का नाम', email: 'कार्य ईमेल', password: 'पासफ़्रेज़', passwordLength: 'कम से कम 12 अक्षर', securityNote: 'पासफ़्रेज़ सुरक्षित हैश के रूप में रखा जाता है। पासवर्ड वापस पाने की सुविधा नहीं है।', submit: 'सुरक्षित लॉगिन', setupSubmit: 'व्यवस्थापक खाता बनाएँ', requestSubmit: 'अन्वेषक खाते का अनुरोध करें', request: 'खाता चाहिए? अनुरोध करें', returnToLogin: 'पहले से खाता है? लॉगिन करें', foot: 'केवल स्थानीय लॉगिन' },
   en: { access: 'AUTHORISED ACCESS', setupAccess: 'INITIAL ADMINISTRATOR SETUP', welcome: 'Welcome back', setupHeading: 'Secure this workspace', requestHeading: 'Request an account', description: 'Sign in with your local investigator account to continue.', setupDescription: 'Create the first administrator account. This account can approve future investigators.', requestDescription: 'New accounts require administrator approval before accessing case material.', name: 'Full name', namePlaceholder: 'Investigator name', email: 'Work email', password: 'Passphrase', passwordLength: 'At least 12 characters', securityNote: 'Passphrases are stored as salted scrypt hashes. No password recovery service is configured.', submit: 'Sign in securely', setupSubmit: 'Create administrator account', requestSubmit: 'Request investigator access', request: 'Need access? Request an account', returnToLogin: 'Already authorised? Return to sign in', foot: 'Local-only sign-in' },
-  hinglish: { access: 'AUTHORISED ACCESS · अधिकृत प्रवेश', setupAccess: 'Pehla admin account', welcome: 'Welcome back · फिर से स्वागत है', setupHeading: 'Workspace secure karein', requestHeading: 'Account ke liye request karein', description: 'Sign in karein · आगे बढ़ने के लिए लॉगिन करें।', setupDescription: 'Pehla admin account banayein. Isse naye investigators ko approval milega.', requestDescription: 'Case dekhne se pehle naye account ko admin approval chahiye.', name: 'Poora naam', namePlaceholder: 'Investigator ka naam', email: 'Work email · कार्य ईमेल', password: 'Passphrase · पासफ़्रेज़', passwordLength: 'Kam se kam 12 characters', securityNote: 'Passphrase secure hash mein rakha jata hai. Password recovery available nahi hai.', submit: 'Sign in securely · सुरक्षित लॉगिन', setupSubmit: 'Admin account banayein', requestSubmit: 'Investigator access maangein', request: 'Account chahiye? Request karein', returnToLogin: 'Account hai? Login par wapas', foot: 'Local-only sign-in · केवल स्थानीय लॉगिन' },
+  hinglish: {
+    access: 'LOCAL ACCESS',
+    setupAccess: 'PEHLA ADMIN ACCOUNT',
+    welcome: 'Login karein',
+    setupHeading: 'Workspace secure karein',
+    requestHeading: 'Account ke liye request bhejein',
+    description: 'Apne local investigator account se login karein.',
+    setupDescription: 'Pehla admin account banayein. Admin naye investigator accounts approve kar sakta hai.',
+    requestDescription: 'Case files dekhne ke liye admin se account approval chahiye.',
+    name: 'Poora naam',
+    namePlaceholder: 'Investigator ka naam',
+    email: 'Work email',
+    password: 'Passphrase',
+    passwordLength: 'Kam se kam 12 characters',
+    securityNote: 'Passphrase salted scrypt hash ke roop mein save hoti hai. Password recovery available nahi hai.',
+    submit: 'Login karein',
+    setupSubmit: 'Admin account banayein',
+    requestSubmit: 'Access request bhejein',
+    request: 'Account chahiye? Request bhejein',
+    returnToLogin: 'Account hai? Login karein',
+    foot: 'Login sirf local device par',
+  },
 };
 function AuthPortal({ setupRequired, language, onLanguageChange, onAuthenticated }: { setupRequired: boolean; language: LoginLanguage; onLanguageChange: (language: LoginLanguage) => void; onAuthenticated: (user: AuthUser) => void }) {
   const [mode, setMode] = useState<'login' | 'signup'>(setupRequired ? 'signup' : 'login');
@@ -1144,14 +1167,15 @@ function AuthPortal({ setupRequired, language, onLanguageChange, onAuthenticated
     finally { setBusy(false); }
   };
 
-  return <main className="auth-screen">
-    <div className="auth-side-art">
-      <div className="auth-brand"><img className="brand-logo" src="/assets/drishti-logo-original.png" alt="Drishti" /><div><strong>DRISHTI</strong><span>ATM video review</span></div></div>
-      <div className="auth-art-copy"><span className="auth-kicker"><ShieldCheck size={15} /> RAJASTHAN POLICE PS04 PILOT</span><h1>Careful review.<br /><em>Clear evidence.</em></h1><p>Transaction-linked ATM suspect face extraction, 128-D local embeddings, and 4-stream surveillance analytics.</p></div>
-      <div className="auth-art-foot"><LockKeyhole size={15} /> Evidence, models, and cryptographic seals stay offline on this device.</div>
+  return <main className="auth-screen split-login">
+    <div className="split-login-brand">
+      <div className="split-login-story">
+        <Logo variant="full" tone="dark" entrance />
+        <LoginHeadline />
+        <p>ATM footage dekhein aur apni jaanch ki details record karein.</p>
+      </div>
     </div>
     <section className="auth-panel">
-      <div className="auth-mobile-brand"><img className="brand-logo" src="/assets/drishti-logo-original.png" alt="Drishti" /><strong>DRISHTI</strong></div>
       <div className="auth-card">
         <div className="login-language-options" role="group" aria-label="Login language"><button type="button" aria-pressed={language === 'hi'} onClick={() => onLanguageChange('hi')}>हिन्दी</button><button type="button" aria-pressed={language === 'en'} onClick={() => onLanguageChange('en')}>English</button><button type="button" aria-pressed={language === 'hinglish'} onClick={() => onLanguageChange('hinglish')}>Hinglish</button></div>
         <span className="auth-kicker">{setupRequired && mode === 'signup' ? copy.setupAccess : copy.access}</span>
@@ -1167,7 +1191,7 @@ function AuthPortal({ setupRequired, language, onLanguageChange, onAuthenticated
           <button className="button button-primary auth-submit" type="submit" disabled={busy}>{busy ? <LoaderCircle className="spin" size={17} /> : <LockKeyhole size={16} />}{mode === 'signup' ? (setupRequired ? copy.setupSubmit : copy.requestSubmit) : copy.submit}<ArrowRight size={16} /></button>
         </form>
         <div className="auth-switch">{mode === 'login' ? <button onClick={() => { setMode('signup'); setError(''); setNotice(''); }}>{copy.request}</button> : <button onClick={() => { setMode('login'); setError(''); setNotice(''); }}>{copy.returnToLogin}</button>}</div>
-        <div className="auth-local-footer"><span className="live-dot" /> {copy.foot} <span>·</span> Not an official Rajasthan Police system</div>
+        <div className="auth-local-footer"><span><span className="live-dot" /> {copy.foot}</span><span>{language === 'hinglish' ? 'Yeh Rajasthan Police ka official system nahi hai.' : 'Not an official Rajasthan Police system'}</span></div>
       </div>
     </section>
   </main>;
